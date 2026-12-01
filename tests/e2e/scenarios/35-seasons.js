@@ -41,19 +41,20 @@ module.exports = {
       await t.idle(1500);
     };
     await setPeriod(`${now.gameYear - 1}-Осень`);
-    const legend = t.find(/^🏆 Легенда \d{4} года — Ruslan \(1 MVP\)!/);
-    t.ok(!!legend && /1-й в каждой записи до \d\d\.\d\d\.\d{4}/.test(legend.text), "конец года: лучший по MVP — легенда года", legend && legend.text);
+    const annual = t.find(/^🏆 Итоги MVP за /);
+    t.ok(annual?.text === `🏆 Итоги MVP за ${now.gameYear - 1} год\n\n🥇 Ruslan — 1`,
+      "годовые итоги показывают рейтинг без объявления легенды", annual?.text);
     t.ok(!!t.find(/^🗓 Сезон «/), "объявлен новый сезон");
     const role = t.query("SELECT value FROM meta WHERE key = 'role_legend:-1'")[0];
     t.ok(role && JSON.parse(role.value).userId === 2, "роль легенды назначена Ruslan");
-    t.ok(t.lines(t.roster())[0] === "1. Ruslan — Легенда 🏆🏅⚽", "в открытой записи легенда сразу 1-й", t.lines(t.roster()));
+    t.ok(t.lines(t.roster())[0] === "1. Ruslan 🏆", "в открытой записи легенда сразу 1-й", t.lines(t.roster()));
     const row = t.query("SELECT count, season_count, year_count FROM mvp_players WHERE name_key = 'ruslan'")[0];
     t.ok(row.count === 1 && row.season_count === 0 && row.year_count === 0, "сезонный и годовой счёт с нуля, общий сохранён", row);
 
     // Смена сезона внутри года — без легенды.
-    const before = t.count(/^🏆 Легенда/);
+    const before = t.count(/^🏆 Итоги MVP за /);
     await setPeriod(`${now.gameYear}-Лето`);
-    t.ok(t.count(/^🏆 Легенда/) === before && t.count(/^🗓 Сезон «/) === 2, "новый сезон в том же году — только объявление сезона");
+    t.ok(t.count(/^🏆 Итоги MVP за /) === before && t.count(/^🗓 Сезон «/) === 2, "новый сезон в том же году — только объявление сезона");
     await t.restartBot();
     await t.idle(1000);
     t.ok(t.count(/^🗓 Сезон «/) === 2, "повторно не объявляет");

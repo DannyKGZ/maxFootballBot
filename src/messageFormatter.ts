@@ -45,10 +45,10 @@ export function rosterTitle(session: FootballSession): string {
   return renderRosterTemplate(getRosterTemplate(session.chatId) ?? DEFAULT_ROSTER_TEMPLATE, session);
 }
 
-/** «— Легенда 🏆🏅⚽» / «— 👕 манишкаНосец» у своей записи носителя роли. */
+/** Значок рядом с именем носителя роли в записи. */
 export function roleTag(session: FootballSession, player: Player): string {
-  if (isRoleHolderEntry(player, getRole(session.chatId, "legend"))) return " — Легенда 🏆🏅⚽";
-  if (isRoleHolderEntry(player, getRole(session.chatId, "maniska"))) return " — 👕 манишкаНосец";
+  if (isRoleHolderEntry(player, getRole(session.chatId, "legend"))) return " 🏆";
+  if (isRoleHolderEntry(player, getRole(session.chatId, "maniska"))) return " 👕";
   return "";
 }
 

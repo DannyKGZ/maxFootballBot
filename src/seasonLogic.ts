@@ -1,4 +1,3 @@
-import { dateFull } from "./format";
 import * as api from "./maxApi";
 import { fullName } from "./messageFormatter";
 import { GameSeason, SEASON_MONTHS, seasonLabel, seasonOf } from "./gameSeasons";
@@ -10,7 +9,6 @@ import {
   getMvpRating,
   getMvpUser,
   getNickname,
-  legendUntil,
   resetSeasonCounts,
   resetYearCounts,
   setMvpPeriod,
@@ -23,8 +21,6 @@ import {
  *    «Легенда года» (роль легенды на год: всегда 1-й в записи), годовой счёт с нуля.
  * При ничьей или если не удалось понять, чей это аккаунт, — легенду выбирает админ (/легенда).
  */
-
-const fmtDate = dateFull;
 
 /** Аккаунт победителя: из записи о его победах, иначе участник чата с таким именем (если он один). */
 async function holderFor(chatId: number, name: string): Promise<RoleHolder | null> {
@@ -57,21 +53,20 @@ async function crownLegendOfYear(chatId: number, gameYear: number, rating: Retur
   if (!getChatOptions(chatId).legend) {
     return [`🏆 Лучший игрок ${gameYear} года — ${top[0].name} (${top[0].year} MVP)!`, "", ...table].join("\n");
   }
+  const heading = `🏆 Итоги MVP за ${gameYear} год`;
   const holder = await holderFor(chatId, top[0].name);
   if (!holder) {
     return [
-      `🏆 Легенда ${gameYear} года — ${top[0].name} (${top[0].year} MVP). Аккаунт в чате не найден — админ: /легенда ${top[0].name}`,
+      heading,
       "",
       ...table,
+      "",
+      `Аккаунт игрока «${top[0].name}» не найден. Назначение вручную — /легенда ${top[0].name}`,
     ].join("\n");
   }
   holder.since = start.getTime(); // ровно год — с 1 декабря
   await assign(chatId, "legend", holder);
-  return [
-    `🏆 Легенда ${gameYear} года — ${top[0].name} (${top[0].year} MVP)! 🏆🏅⚽ 1-й в каждой записи до ${fmtDate(legendUntil(holder))}.`,
-    "",
-    ...table,
-  ].join("\n");
+  return [heading, "", ...table].join("\n");
 }
 
 function seasonStartText(s: GameSeason): string {
