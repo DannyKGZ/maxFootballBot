@@ -7,6 +7,7 @@ import * as api from "./maxApi";
 import { escapeHtml, mention, paymentDetailsLine, paymentHeader } from "./messageFormatter";
 import { getPayment } from "./settingsStore";
 import { receiptDestination } from "./paymentDetails";
+import { paymentDetailsKeyboard } from "./keyboard";
 import { FootballSession } from "./types";
 
 /**
@@ -126,7 +127,7 @@ export async function refreshLedgerMessage(chatId: number, gameDate: string): Pr
   const mid = getLedgerMessageId(chatId, gameDate);
   if (!mid) return;
   await api
-    .editMessage(chatId, mid, { text: buildLedgerText(chatId, gameDate), format: "html" })
+    .editMessage(chatId, mid, { text: buildLedgerText(chatId, gameDate), format: "html", attachments: [paymentDetailsKeyboard(gameDate)] })
     .catch((err) => console.warn("[payments] не удалось обновить список оплаты:", err instanceof Error ? err.message : err));
 }
 

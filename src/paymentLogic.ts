@@ -8,6 +8,8 @@ import { getChatOptions, getMaxPlayers, getPayment, hasOwnPayment, setChatOption
 import { getSession } from "./store";
 import { db } from "./db";
 import { destinationText, getPaymentDestination, parsePaymentDestination, rememberPaymentDestination, setPaymentDestination } from "./paymentDetails";
+import type { PaymentDestination } from "./paymentDetails";
+import { paymentDetailsKeyboard } from "./keyboard";
 
 /**
  * /оплата (только админ) — сумма с игрока и реквизиты этого чата для напоминаний об оплате:
@@ -20,7 +22,8 @@ export const PAYMENT_RE = /^\/(оплата|payment)(?:\s+([\s\S]+))?$/i;
 export const PAYMENT_DESTINATION_RE = /^\/реквизиты(?:\s+([\s\S]+))?$/i;
 
 const HELP = "Сумма с игрока — /оплата 350. Номер для перевода — /реквизиты.\n/оплата выкл или /оплата вкл — переключить оплату. /оплата сброс — вернуть сумму по умолчанию.";
-const DESTINATION_HELP = "Укажите телефон или номер карты. После | можно добавить банк и имя.\nНапример /реквизиты +7 900 000-00-00 | Банк, Имя";
+export const PAYMENT_DESTINATION_INPUT = "Укажите телефон или номер карты. После | можно добавить банк и имя.";
+const DESTINATION_HELP = `${PAYMENT_DESTINATION_INPUT}\nНапример /реквизиты +7 900 000-00-00 | Банк, Имя`;
 
 export async function paymentDestinationCommand(chatId: number, userId: number, arg?: string): Promise<string> {
   if (!(await isChatAdmin(chatId, userId))) return NOT_ADMIN;
@@ -31,6 +34,10 @@ export async function paymentDestinationCommand(chatId: number, userId: number, 
   }
   const destination = parsePaymentDestination(text);
   if (!destination) return DESTINATION_HELP;
+  return savePaymentDestination(chatId, destination);
+}
+
+export function savePaymentDestination(chatId: number, destination: PaymentDestination): string {
   db().transaction(() => {
     setPaymentDestination(chatId, destination);
     setChatOptions(chatId, { receiptVerification: true });
@@ -235,6 +242,7 @@ export async function paymentListCommand(groupChatId: number, userId: number): P
   const sent = await api.sendMessageToChat(groupChatId, {
     text, 
     format: "html",
+    attachments: [paymentDetailsKeyboard(s.date)],
     notify: false 
   });
   if (isGameCancelled(groupChatId, s.date)) {

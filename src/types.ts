@@ -43,7 +43,8 @@ export interface Draft {
 
 export type PendingActionType =
   | "confirm_restart_session" // "Уже идёт запись на N человек, точно начать новую?" (только админы)
-  | "confirm_close_session"; // "Точно закрыть запись без открытия новой?" (только админы)
+  | "confirm_close_session" // "Точно закрыть запись без открытия новой?" (только админы)
+  | "replace_payment_destination";
 
 export interface PendingAction {
   type: PendingActionType;
@@ -51,6 +52,7 @@ export interface PendingAction {
   userId: number;
   createdAt: number;
   targetName?: string; // для confirm_remove: имя игрока, которого собираются удалить
+  targetChatId?: number; // чат, чьи реквизиты админ меняет из лички
 }
 
 // ---- Голосование за MVP матча ----
@@ -160,6 +162,9 @@ export interface MaxUpdate {
 // Payload инлайн-кнопок, которые генерирует бот (см. src/keyboard.ts)
 export type ButtonAction =
   | { a: "contacts" }
+  | { a: "payment_details"; date?: string }
+  | { a: "payment_replace"; group: number }
+  | { a: "payment_replace_cancel"; prompt: number }
   | { a: "history_list"; g: number; p: number }
   | { a: "history_match"; g: number; p: number; t: number; r: number }
   | { a: "remove_no"; u: number }

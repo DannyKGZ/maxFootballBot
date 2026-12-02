@@ -8,6 +8,7 @@ import { buildPaymentText, buildReminderText } from "./messageFormatter";
 import { getAllArchivedSessions, getAllSessions, setArchivedSession, setSession } from "./store";
 import { FootballSession } from "./types";
 import { rememberPaymentDestination } from "./paymentDetails";
+import { paymentDetailsKeyboard } from "./keyboard";
 
 /**
  * Уведомления по времени игры:
@@ -91,6 +92,7 @@ async function notifySession(session: FootballSession, now: number, save: (s: Fo
       const res = await api.sendMessageToChat(session.chatId, {
         text: ledger ? buildLedgerText(session.chatId, session.date) : buildPaymentText(session, slot.phase!, slot.hours),
         format: "html",
+        attachments: [paymentDetailsKeyboard(session.date)],
       });
       if (isGameCancelled(session.chatId, session.date) || !hasEnoughPlayers(session)) {
         await api.deleteMessage(session.chatId, res.message.body.mid).catch(() => undefined);

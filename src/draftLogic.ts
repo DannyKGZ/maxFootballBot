@@ -9,6 +9,7 @@ import { escapeHtml, paymentDetailsLine, paymentHeader, paymentPayerLines } from
 import { ensureLedger, receiptsEnabled } from "./paymentLedger";
 import { completeTeams, hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM, usesTeamFormat } from "./gameAttendance";
 import { rememberPaymentDestination } from "./paymentDetails";
+import { paymentDetailsKeyboard } from "./keyboard";
 
 /**
  * Дележка на команды:
@@ -107,16 +108,17 @@ function render(s: FootballSession): { text: string; format?: "html"; attachment
     };
   }
   // Составы готовы: ниже — напоминание об оплате с упоминанием игроков (кто записывал — тот и платит).
+  const payment = getChatOptions(s.chatId).payment && hasEnoughPlayers(s);
   return {
     text: [
       "⚽ Составы готовы!",
       "",
       ...teamLines(s, d).map(escapeHtml),
-      ...(getChatOptions(s.chatId).payment && hasEnoughPlayers(s)
+      ...(payment
         ? ["", paymentHeader(s.chatId, s.date), paymentDetailsLine(s.chatId, s.date), ...paymentPayerLines(s)] : []),
     ].join("\n"),
     format: "html",
-    attachments: [],
+    attachments: payment ? [paymentDetailsKeyboard(s.date)] : [],
   };
 }
 

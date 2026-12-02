@@ -37,6 +37,7 @@ import {
 } from "./paymentLogic";
 import * as receipts from "./receiptLogic";
 import { receiptsEnabled } from "./paymentLedger";
+import { handleAwaitedPayment, handlePaymentAction, isPaymentAction } from "./paymentUi";
 import * as scheduleLogic from "./scheduleLogic";
 import * as voteLogic from "./voteLogic";
 import { MaxUpdate, MaxUser } from "./types";
@@ -205,6 +206,7 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
 
   if (dm) {
     // Ответы на вопросы бота (новое имя, имя в редакторе, время расписания).
+    if (await handleAwaitedPayment(chatId, userId, text)) return;
     if (await handleAwaitedNick(chatId, userId, text)) return;
     if (await rosterEdit.handleAwaitedRename(chatId, userId, text)) return;
     if (await scheduleLogic.handleAwaitedTime(chatId, userId, text)) return;
@@ -295,6 +297,12 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
 
   if (!action) {
     await api.answerCallback(chatId, callback.callback_id, { notification: "Готово" });
+    return;
+  }
+
+  if (isPaymentAction(action)) {
+    const notification = await handlePaymentAction(chatId, pressedByUserId, message?.recipient?.chat_type === "dialog", action);
+    await api.answerCallback(chatId, callback.callback_id, { notification });
     return;
   }
 

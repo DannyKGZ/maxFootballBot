@@ -19,6 +19,13 @@ export function callbackButton(text: string, action: ButtonAction): KeyboardButt
   return { type: "callback", text, payload: encodePayload(action) };
 }
 
+export function paymentDetailsKeyboard(date: string): InlineKeyboardAttachment {
+  return {
+    type: "inline_keyboard",
+    payload: { buttons: [[callbackButton("💳 Реквизиты", { a: "payment_details", date })]] },
+  };
+}
+
 /** «Кого удалить из списка?» — по кнопке на каждую запись пользователя + «Отмена». */
 export function removeChoiceKeyboard(userId: number, names: string[]): InlineKeyboardAttachment {
   return {
@@ -55,6 +62,7 @@ function userMenuRows(): KeyboardButton[][] {
     [callbackButton("➕ Записаться", { a: "join" }), callbackButton("➖ Убрать себя", { a: "leave" })],
     [callbackButton("📋 Статус", { a: "show_status" }), callbackButton("🏆 Рейтинг MVP", { a: "show_mvp" })],
     [callbackButton("✏️ Изменить имя", { a: "nick" })],
+    [callbackButton("💳 Реквизиты", { a: "payment_details" })],
   ];
 }
 
