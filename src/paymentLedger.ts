@@ -5,7 +5,8 @@ import { hasEnoughPlayers } from "./gameAttendance";
 import { getSessionForGame } from "./store";
 import * as api from "./maxApi";
 import { escapeHtml, mention, paymentDetailsLine, paymentHeader } from "./messageFormatter";
-import { getChatOptions, getPayment } from "./settingsStore";
+import { getPayment } from "./settingsStore";
+import { receiptDestination } from "./paymentDetails";
 import { FootballSession } from "./types";
 
 /**
@@ -34,7 +35,7 @@ export interface PaymentRow {
   file_token: string | null;
 }
 
-export const receiptsEnabled = (chatId: number) => Boolean(getChatOptions(chatId).receipts);
+export const receiptsEnabled = (chatId: number) => Boolean(receiptDestination(chatId));
 export const isSettled = (r: PaymentRow) => r.status === "paid" || r.status === "manual";
 export const shortDate = (iso: string) => dateShort(new Date(iso));
 
@@ -105,7 +106,7 @@ export function buildLedgerText(chatId: number, gameDate: string): string {
   const rows = ledgerRows(chatId, gameDate);
   return [
     paymentHeader(chatId, gameDate),
-    paymentDetailsLine(chatId),
+    paymentDetailsLine(chatId, gameDate),
     "📄 Чек (PDF) — сюда в чат или боту в личку, бот отметит оплату.",
     "",
     `Оплатили ${rows.filter(isSettled).length} из ${rows.length}:`,

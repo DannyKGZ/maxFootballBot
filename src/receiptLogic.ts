@@ -12,7 +12,7 @@ import {
   shortDate,
   updateRow,
 } from "./paymentLedger";
-import { getChatOptions, getPayment } from "./settingsStore";
+import { normalizePhone, receiptDestination, ReceiptDestination } from "./paymentDetails";
 import { MaxUser } from "./types";
 
 /**
@@ -25,7 +25,7 @@ import { MaxUser } from "./types";
  * В общем чате фото считается чеком, только если в подписи есть «чек/оплат/перев».
  */
 
-interface Attachment {
+export interface ReceiptAttachment {
   type?: string;
   filename?: string;
   payload?: { url?: string; token?: string };
@@ -53,7 +53,7 @@ const num = (s: string) => Number(s.replace(/[\s  ]/g, "").replace(",", "."))
 
 /** Сумма перевода из текста чека: «Сумма 1 050 ₽», иначе «Итого …», иначе первая сумма с ₽. */
 export function findAmount(text: string): number | null {
-  const money = String.raw`((?:\d{1,3}(?:[\s  ]\d{3})+|\d+)(?:[.,]\d{1,2})?)\s*(?:₽|руб|RUB|р\.)`;
+  const money = String.raw`((?:\d{1,3}(?:[\s  ]\d{3})+|\d+)(?:[.,]\d{1,2})?)\s*(?:₽|руб|RUB|RUR|р\.)`;
   for (const label of ["Сумма перевода", "Сумма", "Итого"]) {
     const m = text.match(new RegExp(`${label}[^\\d\\n]{0,20}${money}`, "i")) ?? text.match(new RegExp(`${label}\\s*\\n\\s*${money}`, "i"));
     if (m) return num(m[1]);
@@ -63,7 +63,20 @@ export function findAmount(text: string): number | null {
 }
 
 /** Получатель совпадает: есть телефон (последние 10 цифр) или имя получателя. */
-export function recipientMatches(text: string, expected: { phone: string; recipient: string }): boolean {
+export function recipientMatches(text: string, expected: ReceiptDestination): boolean {
+  if ("kind" in expected) {
+    const label = expected.kind === "phone"
+      ? String.raw`(?:номер\s+)?телефон(?:а)?\s+получателя|recipient\s+phone(?:\s+number)?`
+      : String.raw`(?:номер\s+)?карт[аы]\s+получателя|recipient\s+card(?:\s+number)?`;
+    const field = new RegExp(String.raw`(?:^|\s)(?:${label}|получатель)\s*[:№–-]?\s*(\+?\d[\d\s()*•хx-]*)`, "giu");
+    for (const match of text.matchAll(field)) {
+      if (/[*•хx]/iu.test(match[1])) continue;
+      const digits = match[1].replace(/\D/g, "");
+      const number = expected.kind === "phone" ? normalizePhone(digits) : digits;
+      if (number === expected.number) return true;
+    }
+    return false;
+  }
   const phone = expected.phone.replace(/\D/g, "").slice(-10);
   const digits = text.replace(/\D/g, "");
   if (phone && digits.includes(phone)) return true;
@@ -129,7 +142,7 @@ export async function downloadPdf(rawUrl: string): Promise<Uint8Array> {
 
 type ReceiptCheck = { reason: string | null; hash?: string };
 
-async function checkPdf(row: PaymentRow, pdf: Attachment): Promise<ReceiptCheck | undefined> {
+export async function checkPdf(row: PaymentRow, pdf: ReceiptAttachment): Promise<ReceiptCheck | undefined> {
   let bytes: Uint8Array;
   try {
     bytes = await downloadPdf(pdf.payload?.url ?? "");
@@ -145,12 +158,12 @@ async function checkPdf(row: PaymentRow, pdf: Attachment): Promise<ReceiptCheck 
     console.warn("[receipts] не удалось прочитать PDF:", err instanceof Error ? err.message : err);
   }
   if (!text.trim()) return { reason: "в PDF нет текста (скан?)" };
-  const expected = getChatOptions(row.chat_id).receipts;
+  const expected = receiptDestination(row.chat_id, row.game_date);
   if (!expected || !recipientMatches(text, expected)) return { hash, reason: "получатель не совпадает" };
   const amount = findAmount(text);
   if (amount === null) return { hash, reason: "не нашёл сумму" };
   const players = (JSON.parse(row.players) as string[]).length;
-  if (amount !== row.due) return { hash, reason: `сумма ${amount} ₽, нужно ${row.due} ₽ (${players} × ${getPayment(row.chat_id).amount} ₽)` };
+  if (amount !== row.due) return { hash, reason: `сумма ${amount} ₽, нужно ${row.due} ₽ (${players} × ${row.due / players} ₽)` };
   return { hash, reason: null };
 }
 
@@ -159,7 +172,7 @@ async function checkPdf(row: PaymentRow, pdf: Attachment): Promise<ReceiptCheck 
  * был чек и бот ответил; false — не чек (в общем чате бот молчит).
  */
 export async function handleReceipt(chatId: number, user: MaxUser, attachments: unknown[], inGroup: boolean, caption = ""): Promise<boolean> {
-  const files = attachments as Attachment[];
+  const files = attachments as ReceiptAttachment[];
   const pdf = files.find((a) => a.type === "file" && /\.pdf$/i.test(a.filename ?? ""));
   // В общем чате фото — не обязательно чек: считаем чеком только с подписью про оплату.
   if (inGroup && !pdf && !/чек|оплат|перев/i.test(caption)) return false;

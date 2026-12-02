@@ -33,7 +33,7 @@ module.exports = {
     await t.click(1, screen(), "⏰ 5 ч", { dm: true });
     t.ok(t.buttons(screen()).includes("⏰ 6 ч") && opts()["-1"].reminderBefore === 6, "напоминание: следующее значение по кругу");
     await t.click(1, screen(), "❌ 📄 Чеки", { dm: true });
-    t.ok(/^Включить: \/чеки/.test(t.toast()), "чеки без реквизитов — подсказка");
+    t.ok(/\/реквизиты/.test(t.toast()), "чеки без реквизитов — подсказка");
     await t.say(1, "/чеки +7 (900) 111-22-33 Мария П.");
     t.ok(/^✅ Чеки проверяются: перевод на \+7 \(900\) 111-22-33, получатель Мария П\./.test(t.all().pop().text) && opts()["-1"].receipts.recipient === "Мария П.", "/чеки — включает проверку");
     await t.say(1, "/оплата выкл");

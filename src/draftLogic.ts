@@ -8,6 +8,7 @@ import { ButtonAction, Draft, FootballSession, Player } from "./types";
 import { escapeHtml, paymentDetailsLine, paymentHeader, paymentPayerLines } from "./messageFormatter";
 import { ensureLedger, receiptsEnabled } from "./paymentLedger";
 import { completeTeams, hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM, usesTeamFormat } from "./gameAttendance";
+import { rememberPaymentDestination } from "./paymentDetails";
 
 /**
  * Дележка на команды:
@@ -112,7 +113,7 @@ function render(s: FootballSession): { text: string; format?: "html"; attachment
       "",
       ...teamLines(s, d).map(escapeHtml),
       ...(getChatOptions(s.chatId).payment && hasEnoughPlayers(s)
-        ? ["", paymentHeader(s.chatId, s.date), paymentDetailsLine(s.chatId), ...paymentPayerLines(s)] : []),
+        ? ["", paymentHeader(s.chatId, s.date), paymentDetailsLine(s.chatId, s.date), ...paymentPayerLines(s)] : []),
     ].join("\n"),
     format: "html",
     attachments: [],
@@ -132,6 +133,9 @@ export async function repostDraftMessage(chatId: number): Promise<void> {
 
 async function show(s: FootballSession): Promise<void> {
   const d = s.draft!;
+  if (d.stage === "done" && getChatOptions(s.chatId).payment && hasEnoughPlayers(s)) {
+    rememberPaymentDestination(s.chatId, s.date);
+  }
   const view = render(s);
   if (d.messageId) {
     try {

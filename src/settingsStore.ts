@@ -85,6 +85,7 @@ export interface ChatOptions {
   paymentAfter: number; // и N ч после игры
   // Проверка PDF-чеков об оплате (учёт оплаты, /должники): куда должны переводить.
   receipts?: { phone: string; recipient: string };
+  receiptVerification?: boolean; // выключатель для проверки по /реквизиты
 }
 
 /** Умолчания для нового чата: особые функции (легенда, манишки) выключены, остальное — из .env. */

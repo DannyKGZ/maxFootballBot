@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS payments (
   UNIQUE (chat_id, game_date, payer_id)
 );
 CREATE TABLE IF NOT EXISTS receipts (hash TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, payer_id INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS game_payment_destinations (
+  chat_id INTEGER NOT NULL, game_date TEXT NOT NULL, destination TEXT NOT NULL,
+  PRIMARY KEY (chat_id, game_date)
+);
 CREATE TABLE IF NOT EXISTS match_history (
   chat_id INTEGER NOT NULL, game_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
   roster TEXT NOT NULL, mvp TEXT, cancellation_reason TEXT,

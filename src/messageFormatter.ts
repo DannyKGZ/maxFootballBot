@@ -5,6 +5,7 @@ const gameDay = (iso: string) => `${WEEKDAYS_SHORT[new Date(iso).getDay()]} ${da
 import { SEASON_MONTHS, seasonLabel, seasonOf } from "./gameSeasons";
 import { MvpEntry, getMaxPlayers, getPayment, getRole, isRoleHolderEntry, getRosterTemplate } from "./settingsStore";
 import { FootballSession, Player, VoteCandidate, VoteSession } from "./types";
+import { paymentDetails } from "./paymentDetails";
 
 const WEEKDAYS_RU = WEEKDAYS;
 const formatDateRu = dateFull;
@@ -291,8 +292,8 @@ export function paymentPayerLines(session: FootballSession): string[] {
 
 /** «За игру 350 ₽ с игрока на …» (html). */
 /** «💳 Сбер 0000000000» — реквизиты (html). */
-export function paymentDetailsLine(chatId: number): string {
-  const details = escapeHtml(getPayment(chatId).details);
+export function paymentDetailsLine(chatId: number, gameDate: string): string {
+  const details = escapeHtml(paymentDetails(chatId, gameDate));
   return /^\p{Extended_Pictographic}/u.test(details) ? details : `💳 ${details}`;
 }
 
@@ -303,5 +304,5 @@ export function paymentHeader(chatId: number, gameDate: string): string {
 
 export function buildPaymentText(session: FootballSession, phase: "before" | "after", hours: number): string {
   const when = phase === "before" ? `до игры ${hours} ч` : "игра прошла";
-  return [`${paymentHeader(session.chatId, session.date)} (${when})`, paymentDetailsLine(session.chatId), "", ...paymentPayerLines(session)].join("\n");
+  return [`${paymentHeader(session.chatId, session.date)} (${when})`, paymentDetailsLine(session.chatId, session.date), "", ...paymentPayerLines(session)].join("\n");
 }

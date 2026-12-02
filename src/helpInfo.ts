@@ -1,5 +1,6 @@
 import { getChatOptions, getMaxPlayers, getPayment } from "./settingsStore";
 import { MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAttendance";
+import { paymentDetails } from "./paymentDetails";
 import { config } from "./config";
 import { currentScheduleText } from "./scheduleLogic";
 import { getSession, getVoteSession } from "./store";
@@ -47,7 +48,7 @@ function reminders(chatId: number): Block {
       opts.paymentBefore > 0 ? `за ${opts.paymentBefore} ч до игры` : "",
       opts.paymentAfter > 0 ? `${opts.paymentAfter} ч после` : "",
     ].filter(Boolean);
-    out.push(`💰 Оплата ${payment.amount} ₽ с игрока основы: ${payment.details}. Напоминания каждый час ${when.join(" и ")}.`);
+    out.push(`💰 Оплата ${payment.amount} ₽ с игрока основы: ${paymentDetails(chatId)}. Напоминания каждый час ${when.join(" и ")}.`);
   }
   if (opts.receipts) out.push("📄 После оплаты пришлите PDF-чек в чат или боту в личку: сумма = сколько вы записали × цена. Фото — на ручную проверку.");
   return out;
@@ -117,7 +118,7 @@ function adminHelpBlocks(groupChatId: number, userId: number): Block[] {
     [
       "⚙️ Настройки чата:",
       "• /настройки (в личке — кнопка «⚙️ Настройки») — включить/выключить легенду, манишки, оплату, поздравления MVP; напоминание о составе, автоголосование",
-      "• /чеки +7 (900) 111-22-33 Мария П. — проверять PDF-чеки (телефон и получатель); /чеки выкл",
+      "• /чеки вкл или /чеки выкл — переключить проверку PDF-чеков по /реквизиты",
     ],
     [
       "📋 Запись:",
@@ -135,7 +136,8 @@ function adminHelpBlocks(groupChatId: number, userId: number): Block[] {
     ],
     [
       "💰 Оплата:",
-      "• /оплата 350 Т-банк 89990000000 Имя — сумма и реквизиты (оплата включится); /оплата выкл",
+      "• /реквизиты НОМЕР — телефон или карта для оплаты и PDF-чеков. После | можно добавить банк и имя",
+      "• /оплата 350 — сумма с игрока (оплата включится); /оплата выкл",
       "• /напоминания 0 2 — напоминать за 0 ч до игры и 2 ч после; /напоминания сброс",
       "• /должники — кто не оплатил (месяц: /должники 9, все: /должники все); в личке и кнопкой «💰 Должники и чеки» — с файлами чеков на проверке; /оплатил 5 — отметить по номеру",
     ],

@@ -6,6 +6,8 @@ import { hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAtte
 import { applyMaxPlayers, isChatAdmin } from "./sessionLogic";
 import { getChatOptions, getMaxPlayers, getPayment, hasOwnPayment, setChatOptions, setMaxPlayers, setPayment } from "./settingsStore";
 import { getSession } from "./store";
+import { db } from "./db";
+import { destinationText, getPaymentDestination, parsePaymentDestination, rememberPaymentDestination, setPaymentDestination } from "./paymentDetails";
 
 /**
  * /оплата (только админ) — сумма с игрока и реквизиты этого чата для напоминаний об оплате:
@@ -15,39 +17,60 @@ import { getSession } from "./store";
  */
 export const PAYMENT_RE = /^\/(оплата|payment)(?:\s+([\s\S]+))?$/i;
 
-const HELP = "Формат: /оплата <сумма с игрока> <реквизиты>, например: /оплата 350 Т-банк 89990000000 Имя\n/оплата выкл / вкл — напоминания и блок оплаты в чате; /оплата сброс — сумма и реквизиты из .env.";
+export const PAYMENT_DESTINATION_RE = /^\/реквизиты(?:\s+([\s\S]+))?$/i;
 
-/** Текст ответа админу. `groupChatId` — чат, чью оплату настраиваем (команда может прийти из лички). */
+const HELP = "Сумма с игрока — /оплата 350. Номер для перевода — /реквизиты.\n/оплата выкл или /оплата вкл — переключить оплату. /оплата сброс — вернуть сумму по умолчанию.";
+const DESTINATION_HELP = "Укажите телефон или номер карты. После | можно добавить банк и имя.\nНапример /реквизиты +7 900 000-00-00 | Банк, Имя";
+
+export async function paymentDestinationCommand(chatId: number, userId: number, arg?: string): Promise<string> {
+  if (!(await isChatAdmin(chatId, userId))) return NOT_ADMIN;
+  const text = arg?.trim();
+  if (!text) {
+    const current = getPaymentDestination(chatId);
+    return current ? `Текущие реквизиты — ${destinationText(current, true)}.\n\n${DESTINATION_HELP}` : DESTINATION_HELP;
+  }
+  const destination = parsePaymentDestination(text);
+  if (!destination) return DESTINATION_HELP;
+  db().transaction(() => {
+    setPaymentDestination(chatId, destination);
+    setChatOptions(chatId, { receiptVerification: true });
+  })();
+  return `✅ Реквизиты сохранены — ${destinationText(destination, true)}. Бот покажет их при оплате и использует для проверки PDF-чеков.`;
+}
+
+/** Текст ответа админу. `groupChatId` — чат, чью оплату настраиваем. */
 export async function paymentCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
   const text = arg?.trim();
+  const destination = getPaymentDestination(groupChatId);
+  const detailsLabel = () => destination ? destinationText(destination, true) : getPayment(groupChatId).details;
   if (!text) {
-    const p = getPayment(groupChatId);
     if (!getChatOptions(groupChatId).payment) return `💰 Оплата в этом чате выключена.\n\n${HELP}`;
-    return `Сейчас: ${p.amount} ₽ с игрока на ${p.details}${hasOwnPayment(groupChatId) ? "" : " (по умолчанию из .env)"}.\n\n${HELP}`;
+    const defaultLabel = !destination && !hasOwnPayment(groupChatId) ? " (по умолчанию из .env)" : "";
+    return `Сейчас: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}${defaultLabel}.\n\n${HELP}`;
   }
   if (/^(выкл|выключить|off)$/i.test(text)) {
     setChatOptions(groupChatId, { payment: false });
     return "💰 Оплата выключена: напоминаний и блока оплаты в составах нет. Включить: /оплата вкл";
   }
   if (/^(вкл|включить|on)$/i.test(text)) {
-    if (!hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return `Сначала задайте сумму и реквизиты.\n\n${HELP}`;
+    if (!destination && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return `Сначала задайте сумму и реквизиты.\n\n${HELP}`;
     setChatOptions(groupChatId, { payment: true });
-    const p = getPayment(groupChatId);
-    return `💰 Оплата включена: ${p.amount} ₽ с игрока на ${p.details}.`;
+    return `💰 Оплата включена: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}.`;
   }
   if (/^(сброс|reset)$/i.test(text)) {
     setPayment(groupChatId, null);
-    const p = getPayment(groupChatId);
-    return `♻️ Оплата снова по умолчанию: ${p.amount} ₽ с игрока на ${p.details}.`;
+    return `♻️ Оплата снова по умолчанию: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}.`;
   }
-  const m = text.match(/^(\d{1,6})\s*(?:₽|р\.?|руб\.?)?\s+([\s\S]+)$/i);
+  const m = text.match(/^(\d{1,6})(?:\s*(?:₽|руб\.?|р\.?))?(?:\s+([\s\S]+))?$/i);
   if (!m) return `Не понял сумму.\n\n${HELP}`;
-  const details = m[2].trim();
+  if (destination && m[2]) return `Для смены номера используйте /реквизиты. Сумма задаётся командой /оплата ${m[1]}.`;
+  if (!destination && !m[2] && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return `Сначала укажите номер командой /реквизиты.\n\n${HELP}`;
+  const details = m[2]?.trim() ?? getPayment(groupChatId).details;
   if (details.length > 300) return "Слишком длинные реквизиты — не больше 300 символов.";
   setPayment(groupChatId, { amount: Number(m[1]), details });
   setChatOptions(groupChatId, { payment: true });
-  return `✅ Оплата этого чата: ${m[1]} ₽ с игрока на ${details}.`;
+  return `✅ Оплата этого чата: ${m[1]} ₽ с игрока на ${destination ? detailsLabel() : details}.`;
 }
 
 /**
@@ -205,6 +228,7 @@ export async function paymentListCommand(groupChatId: number, userId: number): P
   
   // Инициализируем ledger если ещё не инициализирован
   ensureLedger(s);
+  rememberPaymentDestination(groupChatId, s.date);
   
   // Отправляем сообщение со списком должников
   const text = buildLedgerText(groupChatId, s.date);

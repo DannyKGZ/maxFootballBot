@@ -7,6 +7,7 @@ import { isChatAdmin } from "./sessionLogic";
 import { ChatOptions, getChatOptions, getMaxPlayers, getPayment, hasOwnPayment, setChatOptions } from "./settingsStore";
 import { MIN_GAME_PLAYERS } from "./gameAttendance";
 import { ButtonAction } from "./types";
+import { destinationText, getPaymentDestination, paymentDetails, receiptDestination } from "./paymentDetails";
 
 /**
  * ⚙️ Настройки чата (только админ): /настройки или кнопка в личке. Кнопки
@@ -32,15 +33,17 @@ const btn = (text: string, action: SettingsAction): KeyboardButton => ({ type: "
 const mark = (on: boolean) => (on ? "✅" : "❌");
 const minutes = (m: number) => (m % 60 === 0 ? `${m / 60} ч` : `${m} мин`);
 
-function isOn(o: ChatOptions, key: Toggle): boolean {
-  return key === "receipts" ? Boolean(o.receipts) : o[key];
+function isOn(chatId: number, o: ChatOptions, key: Toggle): boolean {
+  return key === "receipts" ? Boolean(receiptDestination(chatId)) : o[key];
 }
 
 function settingsText(chatId: number, title: string): string {
   const o = getChatOptions(chatId);
   const p = getPayment(chatId);
+  const receipt = receiptDestination(chatId);
+  const verification = receipt ? ("kind" in receipt ? destinationText(receipt, true) : `${receipt.phone}, ${receipt.recipient}`) : "выкл";
   const payment = o.payment
-    ? `${p.amount} ₽ с игрока, ${p.details}; напоминания: ${o.paymentBefore ? `за ${o.paymentBefore} ч до игры` : "до игры нет"}, ${o.paymentAfter ? `${o.paymentAfter} ч после` : "после нет"}`
+    ? `${p.amount} ₽ с игрока, ${paymentDetails(chatId)}; напоминания: ${o.paymentBefore ? `за ${o.paymentBefore} ч до игры` : "до игры нет"}, ${o.paymentAfter ? `${o.paymentAfter} ч после` : "после нет"}`
     : "выкл";
   return [
     `⚙️ Настройки — ${title}`,
@@ -48,7 +51,7 @@ function settingsText(chatId: number, title: string): string {
     `🏆 Легенда (1-й в записи, легенда года): ${o.legend ? "вкл" : "выкл"}`,
     `👕 Манишки (манишкаНосец 2-й в записи): ${o.maniska ? "вкл" : "выкл"}`,
     `💰 Оплата: ${payment}`,
-    `📄 Проверка PDF-чеков: ${o.receipts ? `${o.receipts.phone}, ${o.receipts.recipient}` : "выкл"}`,
+    `📄 Проверка PDF-чеков: ${verification}`,
     `🎉 Поздравления MVP: ${o.mvpCongrats ? "вкл" : "выкл"}`,
     `📌 Дележка и голосование внизу чата: ${o.sticky ? "вкл" : "выкл"}`,
     `⏰ Напоминание о составе: ${o.reminderBefore ? `за ${o.reminderBefore} ч до игры` : "нет"}`,
@@ -56,13 +59,13 @@ function settingsText(chatId: number, title: string): string {
     `⏱ Голосование закрывается: ${o.voteAutoClose ? `через ${o.voteAutoClose} ч` : "когда проголосуют все или вручную"}`,
     `👥 Основа: ${getMaxPlayers(chatId)} мест. Минимум для игры: ${MIN_GAME_PLAYERS} игроков.`,
     "",
-    "Кнопки ниже включают и выключают. Команды: /оплата 350 Банк телефон Имя, /напоминания 0 2, /чеки +7… Имя, /лимит 15, /игры, /расписание.",
+    "Кнопки ниже включают и выключают. Команды: /реквизиты, /оплата 350, /напоминания 0 2, /лимит 15, /игры, /расписание.",
   ].join("\n");
 }
 
 function settingsKeyboard(chatId: number): InlineKeyboardAttachment {
   const o = getChatOptions(chatId);
-  const t = (key: Toggle, label: string) => btn(`${mark(isOn(o, key))} ${label}`, { a: "cfg", k: key });
+  const t = (key: Toggle, label: string) => btn(`${mark(isOn(chatId, o, key))} ${label}`, { a: "cfg", k: key });
   return {
     type: "inline_keyboard",
     payload: {
@@ -100,13 +103,19 @@ export async function handleSettingsAction(groupChatId: number, replyChatId: num
   if (key === "legend" || key === "maniska") {
     toast = await toggleRole(groupChatId, key, !o[key]);
   } else if (key === "payment") {
-    if (!o.payment && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return "Сначала задайте сумму и реквизиты: /оплата 350 Банк телефон Имя";
+    if (!o.payment && !getPaymentDestination(groupChatId) && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return "Сначала задайте номер командой /реквизиты.";
     setChatOptions(groupChatId, { payment: !o.payment });
     toast = o.payment ? "💰 Оплата выключена" : "💰 Оплата включена";
   } else if (key === "receipts") {
-    if (!o.receipts) return "Включить: /чеки +7 (900) 111-22-33 Имя Ф. — телефон и получатель из чека";
-    setChatOptions(groupChatId, { receipts: undefined });
-    toast = "📄 Проверка чеков выключена";
+    const enabled = Boolean(receiptDestination(groupChatId));
+    if (getPaymentDestination(groupChatId)) {
+      setChatOptions(groupChatId, { receiptVerification: !enabled });
+      toast = enabled ? "📄 Проверка чеков выключена" : "📄 Проверка чеков включена";
+    } else {
+      if (!enabled) return "Укажите номер командой /реквизиты.";
+      setChatOptions(groupChatId, { receipts: undefined });
+      toast = "📄 Проверка чеков выключена";
+    }
   } else if (key === "mvpCongrats" || key === "sticky") {
     setChatOptions(groupChatId, { [key]: !o[key] });
     toast = o[key] ? "Выключено" : "Включено";
@@ -134,6 +143,19 @@ export async function handleSettingsAction(groupChatId: number, replyChatId: num
 export async function receiptsCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
   const text = arg?.trim() ?? "";
+  const destination = getPaymentDestination(groupChatId);
+  if (destination) {
+    if (/^(выкл|выключить|off)$/i.test(text)) {
+      setChatOptions(groupChatId, { receiptVerification: false });
+      return "📄 Проверка чеков выключена.";
+    }
+    if (/^(вкл|включить|on)$/i.test(text)) {
+      setChatOptions(groupChatId, { receiptVerification: true });
+      return "📄 Проверка чеков включена.";
+    }
+    if (text) return "Номер для оплаты и проверки чеков меняется командой /реквизиты.";
+    return receiptDestination(groupChatId) ? `📄 Чеки проверяются — ${destinationText(destination, true)}.` : "📄 Проверка чеков выключена. Включить — /чеки вкл.";
+  }
   const help = "Включить: /чеки +7 (900) 111-22-33 Мария П. — телефон и получатель, как в чеке. Выключить: /чеки выкл";
   const current = getChatOptions(groupChatId).receipts;
   if (!text) return `${current ? `📄 Чеки проверяются: ${current.phone}, ${current.recipient}.` : "📄 Проверка чеков выключена."}\n${help}`;
