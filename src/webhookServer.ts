@@ -86,6 +86,7 @@ const TEXT_COMMANDS: TextCommand[] = [
   },
   { re: NICK_RE, run: (c, m) => nickCommand(c.userId, m[2]) },
   { re: VOTE_RE, where: "group", run: (c) => voteLogic.voteCommand(c.group, c.userId) },
+  { re: voteLogic.MVP_TOGGLE_RE, run: (c, m) => voteLogic.toggleMvpVoting(c.group, c.userId, /^(вкл|on)$/i.test(m[1])) },
   { re: draft.DRAFT_RE, where: "group", run: (c, m) => draft.draftCommand(c.group, c.userId, m[2]) },
   { re: draft.TEAMS_RE, where: "group", run: async (c) => draft.teamsCommand(c.group) },
   // В чате об удалении и так пишет сам список («➖ … убран админом») — ответ только в личке или при ошибке.

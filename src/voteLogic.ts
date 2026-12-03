@@ -1,5 +1,6 @@
 import { config } from "./config";
 import { db } from "./db";
+import { NOT_ADMIN } from "./format";
 import { isGameCancelled } from "./gameCancellations";
 import { hasEnoughPlayers } from "./gameAttendance";
 import { matchExpiresAt, saveMatchMvp } from "./matchHistory";
@@ -14,9 +15,10 @@ import {
   voteCounts,
 } from "./messageFormatter";
 import { isChatAdmin } from "./sessionLogic";
-import { RoleHolder, addMvpWins, getChatOptions, getMvpRating, getSeasonStart } from "./settingsStore";
+import { RoleHolder, addMvpWins, getChatOptions, getMvpRating, getSeasonStart, setChatOptions } from "./settingsStore";
 import {
   commitVoteResult,
+  deleteVoteSession,
   getArchivedSession,
   getRatingMessage,
   getSession,
@@ -41,8 +43,36 @@ import { pickCongrats } from "./mvpCongrats";
  *    сообщения с записью на игру и итогового сообщения MVP.
  */
 
-export type StartVoteOutcome = "not_admin" | "no_session" | "not_enough_players" | "already_active" | "started";
+export type StartVoteOutcome = "not_admin" | "disabled" | "no_session" | "not_enough_players" | "already_active" | "started";
 export const MVP_NEEDS_PLAYERS = "Голосование за MVP откроется, когда в основе наберётся минимальный состав.";
+export const MVP_DISABLED = "Голосование за MVP выключено в этом чате.";
+export const MVP_TOGGLE_RE = /^\/(?:голосование|vote_mvp)\s+(вкл|выкл|on|off)$/i;
+
+const openingVotes = new Map<number, VoteSession>();
+
+async function removeVoteButtons(chatId: number, messageId: string, text = MVP_DISABLED): Promise<void> {
+  try {
+    const result = await api.editMessage(chatId, messageId, { text, attachments: [], notify: false });
+    if (result.success) return;
+  } catch (err) {
+    console.warn("[voteLogic] не удалось снять кнопки голосования:", err);
+  }
+  await api.deleteMessage(chatId, messageId).catch(() => undefined);
+}
+
+export async function toggleMvpVoting(chatId: number, userId: number, enabled: boolean): Promise<string> {
+  if (!(await isChatAdmin(chatId, userId))) return NOT_ADMIN;
+  const vote = getVoteSession(chatId);
+  db().transaction(() => {
+    setChatOptions(chatId, { mvpVoting: enabled });
+    if (!enabled && vote) deleteVoteSession(chatId);
+  })();
+  if (enabled) return "🗳 Голосование за MVP включено.";
+
+  openingVotes.delete(chatId);
+  if (vote?.messageId) await removeVoteButtons(chatId, vote.messageId);
+  return vote ? `${MVP_DISABLED} Текущее голосование закрыто без подсчёта.` : MVP_DISABLED;
+}
 
 /** Считает, сколько раз каждый userId встречается в составе — это и есть его лимит голосов. */
 function buildCredits(playerUserIds: number[]): Record<number, number> {
@@ -80,7 +110,7 @@ export async function startVote(chatId: number, adminUserId: number): Promise<St
  * 21:30 при игре в 20:30) голосование открывается само — один раз на игру.
  */
 export async function autoStartVoteIfDue(session: FootballSession, now = Date.now()): Promise<boolean> {
-  const minutes = getChatOptions(session.chatId).voteAutoStart;
+  const { voteAutoStart: minutes, mvpVoting } = getChatOptions(session.chatId);
   if (minutes <= 0 || session.voteAutoStarted || isGameCancelled(session.chatId, session.date)) return false;
   const due = new Date(session.date).getTime() + minutes * 60_000;
   if (now < due) return false;
@@ -90,12 +120,17 @@ export async function autoStartVoteIfDue(session: FootballSession, now = Date.no
   if (!hasEnoughPlayers(session) || !session.players.some((p) => !p.isReserve)) return false;
   session.voteAutoStarted = true; // отмечаем до запуска: при сбое лучше пропустить, чем запустить дважды
   setSession(session);
+  if (!mvpVoting) {
+    await postManiskaPrompt(session);
+    return false;
+  }
   if (getVoteSession(session.chatId)) return false; // админ уже запустил вручную
   return (await openVote(session.chatId, session)) === "started";
 }
 
 async function openVote(chatId: number, session = pickGameForVote(chatId)): Promise<StartVoteOutcome> {
-  if (getVoteSession(chatId)) return "already_active";
+  if (!getChatOptions(chatId).mvpVoting) return "disabled";
+  if (getVoteSession(chatId) || openingVotes.has(chatId)) return "already_active";
 
   if (!session) return "no_session";
   if (!hasEnoughPlayers(session)) return "not_enough_players";
@@ -121,23 +156,33 @@ async function openVote(chatId: number, session = pickGameForVote(chatId)): Prom
     createdAt: Date.now(),
   };
 
-  // Кнопка «👕 Я забрал манишки» — перед голосованием, чтобы голосование было последним.
-  await postManiskaPrompt(session).catch((err) => console.warn("[voteLogic] не удалось отправить кнопку манишек:", err instanceof Error ? err.message : err));
-  if (isGameCancelled(chatId, session.date)) return "no_session";
-  if (!hasEnoughPlayers(session)) return "not_enough_players";
+  openingVotes.set(chatId, vote);
+  const stopped = () => openingVotes.get(chatId) !== vote || !getChatOptions(chatId).mvpVoting;
+  try {
+    // Кнопка манишек публикуется перед голосованием.
+    await postManiskaPrompt(session).catch((err) => console.warn("[voteLogic] не удалось отправить кнопку манишек:", err instanceof Error ? err.message : err));
+    if (stopped()) return "disabled";
+    if (isGameCancelled(chatId, session.date)) return "no_session";
+    if (!hasEnoughPlayers(session)) return "not_enough_players";
 
-  const res = await api.sendMessageToChat(chatId, {
-    text: buildVoteText(vote),
-    attachments: [voteKeyboard(vote)],
-  });
-  vote.messageId = res.message.body.mid;
-  if (isGameCancelled(chatId, session.date) || !hasEnoughPlayers(session)) {
-    await api.deleteMessage(chatId, vote.messageId).catch(() => undefined);
-    return "no_session";
+    const res = await api.sendMessageToChat(chatId, {
+      text: buildVoteText(vote),
+      attachments: [voteKeyboard(vote)],
+    });
+    vote.messageId = res.message.body.mid;
+    if (stopped()) {
+      await removeVoteButtons(chatId, vote.messageId);
+      return "disabled";
+    }
+    if (isGameCancelled(chatId, session.date) || !hasEnoughPlayers(session)) {
+      await api.deleteMessage(chatId, vote.messageId).catch(() => undefined);
+      return "no_session";
+    }
+    setVoteSession(vote);
+    return "started";
+  } finally {
+    if (openingVotes.get(chatId) === vote) openingVotes.delete(chatId);
   }
-  setVoteSession(vote);
-
-  return "started";
 }
 
 export type CastVoteOutcome =
@@ -196,7 +241,7 @@ export async function castVote(
   callbackId?: string,
 ): Promise<CastVoteOutcome> {
   const vote = getVoteSession(chatId);
-  if (!vote || !canUseVote(vote)) return "no_vote";
+  if (!vote || !getChatOptions(chatId).mvpVoting || !canUseVote(vote)) return "no_vote";
   if (callbackId && vote.votes.some((v) => v.callbackId === callbackId)) {
     if (vote.votes.length >= totalVotes(vote)) await finalizeVote(chatId, "all_voted");
     else await repostVoteMessage(chatId);
@@ -239,7 +284,7 @@ export async function castVote(
  */
 export async function repostVoteMessage(chatId: number): Promise<boolean> {
   const vote = getVoteSession(chatId);
-  if (!vote || !canUseVote(vote)) return false;
+  if (!vote || !getChatOptions(chatId).mvpVoting || !canUseVote(vote)) return false;
   ensureVoterNames(vote);
   const old = vote.messageId;
   const res = await api.sendMessageToChat(chatId, {
@@ -247,11 +292,17 @@ export async function repostVoteMessage(chatId: number): Promise<boolean> {
     attachments: [voteKeyboard(vote)],
     notify: false, // перепост внизу чата — без уведомления (первое сообщение голосования уведомляет)
   });
-  vote.messageId = res.message.body.mid;
+  const mid = res.message.body.mid;
   if (isGameCancelled(chatId, vote.gameDate)) {
-    await api.deleteMessage(chatId, vote.messageId).catch(() => undefined);
+    await api.deleteMessage(chatId, mid).catch(() => undefined);
     return false;
   }
+  const enabled = getChatOptions(chatId).mvpVoting;
+  if (getVoteSession(chatId) !== vote || !enabled) {
+    await api.deleteMessage(chatId, mid).catch(() => removeVoteButtons(chatId, mid, enabled ? "Это голосование уже закрыто." : MVP_DISABLED));
+    return false;
+  }
+  vote.messageId = mid;
   setVoteSession(vote);
   if (old) {
     await api.deleteMessage(chatId, old).catch(() =>
@@ -263,19 +314,22 @@ export async function repostVoteMessage(chatId: number): Promise<boolean> {
 
 /** /голос: показать голосование внизу чата; если его нет — админ запускает новое. */
 export async function voteCommand(chatId: number, userId: number): Promise<string | null> {
+  if (!getChatOptions(chatId).mvpVoting) return MVP_DISABLED;
   if (await repostVoteMessage(chatId)) return null;
   const outcome = await startVote(chatId, userId);
   if (outcome === "not_admin") return "Голосование сейчас не идёт — его запускает админ.";
+  if (outcome === "disabled") return MVP_DISABLED;
   if (outcome === "no_session") return "Нет записи с игроками, за которую можно голосовать.";
   if (outcome === "not_enough_players") return MVP_NEEDS_PLAYERS;
   return null;
 }
 
-export type FinishVoteOutcome = "not_admin" | "no_vote" | "not_enough_players" | "finished";
+export type FinishVoteOutcome = "not_admin" | "disabled" | "no_vote" | "not_enough_players" | "finished";
 
 /** /итоги и кнопка «Итоги» — только админ. */
 export async function finishVote(chatId: number, adminUserId: number): Promise<FinishVoteOutcome> {
   if (!(await isChatAdmin(chatId, adminUserId))) return "not_admin";
+  if (!getChatOptions(chatId).mvpVoting) return "disabled";
   const vote = getVoteSession(chatId);
   if (!vote) return "no_vote";
   if (!canUseVote(vote)) return "not_enough_players";
@@ -314,7 +368,7 @@ function winnerHolder(vote: VoteSession, name: string): RoleHolder | null {
  */
 export async function finalizeVote(chatId: number, reason: boolean | "all_voted"): Promise<void> {
   const vote = getVoteSession(chatId);
-  if (!vote || !canUseVote(vote)) return;
+  if (!vote || !getChatOptions(chatId).mvpVoting || !canUseVote(vote)) return;
 
   const winners = getVoteWinners(vote);
   const game = getSessionForGame(chatId, vote.gameDate);
@@ -400,7 +454,7 @@ export function showMvpRating(chatId: number): Promise<void> {
 /** Перерисовать сообщение голосования (например, после перезапуска с новыми правилами). */
 export async function refreshVoteMessage(chatId: number): Promise<void> {
   const vote = getVoteSession(chatId);
-  if (!vote?.messageId) return;
+  if (!vote?.messageId || !getChatOptions(chatId).mvpVoting) return;
   ensureVoterNames(vote);
   await api
     .editMessage(chatId, vote.messageId, {

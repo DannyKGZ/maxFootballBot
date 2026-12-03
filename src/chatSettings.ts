@@ -55,7 +55,7 @@ function settingsText(chatId: number, title: string): string {
     `🎉 Поздравления MVP: ${o.mvpCongrats ? "вкл" : "выкл"}`,
     `📌 Дележка и голосование внизу чата: ${o.sticky ? "вкл" : "выкл"}`,
     `⏰ Напоминание о составе: ${o.reminderBefore ? `за ${o.reminderBefore} ч до игры` : "нет"}`,
-    `🗳 Голосование MVP открывается: ${o.voteAutoStart ? `через ${minutes(o.voteAutoStart)} после начала игры` : "вручную"}`,
+    `🗳 Голосование MVP: ${!o.mvpVoting ? "выключено" : o.voteAutoStart ? `через ${minutes(o.voteAutoStart)} после начала игры` : "вручную"}`,
     `⏱ Голосование закрывается: ${o.voteAutoClose ? `через ${o.voteAutoClose} ч` : "когда проголосуют все или вручную"}`,
     `👥 Основа: ${getMaxPlayers(chatId)} мест. Минимум для игры: ${MIN_GAME_PLAYERS} игроков.`,
     "",

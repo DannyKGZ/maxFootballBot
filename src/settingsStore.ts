@@ -80,6 +80,7 @@ export interface ChatOptions {
   sticky: boolean; // 📌 дележка и голосование держатся внизу чата, пока идут
   reminderBefore: number; // ⏰ напоминание о составе за N ч до игры (0 — нет)
   voteAutoStart: number; // 🗳 голосование MVP само через N мин после начала игры (0 — вручную)
+  mvpVoting: boolean; // разрешены ручное и автоматическое голосование
   voteAutoClose: number; // голосование закрывается само через N ч (0 — вручную)
   paymentBefore: number; // напоминания об оплате каждый час за N ч до игры (0 — нет)
   paymentAfter: number; // и N ч после игры
@@ -98,6 +99,7 @@ function defaultOptions(): ChatOptions {
     sticky: true,
     reminderBefore: config.reminderHoursBefore,
     voteAutoStart: config.voteAutoStartMinutes,
+    mvpVoting: true,
     voteAutoClose: config.voteAutoCloseHours,
     paymentBefore: config.paymentHoursBefore,
     paymentAfter: config.paymentHoursAfter,

@@ -55,7 +55,8 @@ function reminders(chatId: number): Block {
 }
 
 function voteOpensLine(chatId: number): string {
-  const m = getChatOptions(chatId).voteAutoStart;
+  const { voteAutoStart: m, mvpVoting } = getChatOptions(chatId);
+  if (!mvpVoting) return "• Голосование за MVP выключено в этом чате";
   const when = m <= 0 ? "Голосование открывает админ после игры" : `Голосование открывается через ${m % 60 === 0 ? `${m / 60} ч` : `${m} мин`} после начала игры`;
   return `• ${when}, закрывается, когда проголосуют все`;
 }
@@ -158,6 +159,7 @@ function adminHelpBlocks(groupChatId: number, userId: number): Block[] {
     [
       "🏆 MVP:",
       "• /голосование — по последней сыгранной игре",
+      "• /голосование выкл — отключить MVP в чате и закрыть активное голосование без подсчёта. /голосование вкл — включить",
       `• /итоги — объявить MVP (+1 в рейтинг) и убрать служебные сообщения.${autoClose}`,
       "• /объединить Рус = Ruslan — склеить одного игрока под разными именами",
       "• Сезоны: зима (дек–фев), весна, лето, осень (сен–ноя), сезонный счёт обнуляется сам",
