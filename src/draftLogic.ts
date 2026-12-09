@@ -8,7 +8,7 @@ import { ButtonAction, Draft, FootballSession, Player } from "./types";
 import { escapeHtml, paymentDetailsLine, paymentHeader, paymentPayerLines } from "./messageFormatter";
 import { ensureLedger, receiptsEnabled } from "./paymentLedger";
 import { completeTeams, hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM, usesTeamFormat } from "./gameAttendance";
-import { rememberPaymentDestination } from "./paymentDetails";
+import { isCashPayment, rememberPaymentDestination } from "./paymentDetails";
 import { paymentDetailsKeyboard } from "./keyboard";
 
 /**
@@ -118,7 +118,7 @@ function render(s: FootballSession): { text: string; format?: "html"; attachment
         ? ["", paymentHeader(s.chatId, s.date), paymentDetailsLine(s.chatId, s.date), ...paymentPayerLines(s)] : []),
     ].join("\n"),
     format: "html",
-    attachments: payment ? [paymentDetailsKeyboard(s.date)] : [],
+    attachments: payment ? [paymentDetailsKeyboard(s.chatId, s.date)] : [],
   };
 }
 
@@ -257,13 +257,13 @@ export async function handleDraftAction(chatId: number, userId: number, action: 
     if (picksLeft(s, d) === 0) {
       d.stage = "done";
       // Инициализируем payment ledger сразу при завершении дележки
-      if (receiptsEnabled(chatId)) {
+      if (receiptsEnabled(chatId, s.date) || (getChatOptions(chatId).payment && isCashPayment(chatId, s.date))) {
         ensureLedger(s);
       }
     }
     await show(s);
     // Отправляем подсказку о возможности загрузки чеков
-    if (d.stage === "done" && receiptsEnabled(chatId) && hasEnoughPlayers(s)) {
+    if (d.stage === "done" && receiptsEnabled(chatId, s.date) && hasEnoughPlayers(s)) {
       await api.sendMessageToChat(chatId, {
         text: "💡 Можете сразу загружать чеки об оплате! Используйте /оплата_список для просмотра должников.",
         notify: false

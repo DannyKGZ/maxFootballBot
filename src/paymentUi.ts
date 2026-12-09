@@ -2,11 +2,11 @@ import { chatTitle, dmTarget } from "./dmTarget";
 import { NOT_ADMIN } from "./format";
 import { callbackButton } from "./keyboard";
 import * as api from "./maxApi";
-import { getPaymentDestination, parsePaymentDestination, paymentDetails } from "./paymentDetails";
+import { hasTransferDetails, isCashPayment, parsePaymentDestination, paymentDetails } from "./paymentDetails";
 import { canCollectPayment } from "./paymentLedger";
 import { PAYMENT_DESTINATION_INPUT, PAYMENT_DESTINATION_RE, savePaymentDestination } from "./paymentLogic";
 import { isChatAdmin } from "./sessionLogic";
-import { getChatOptions, hasOwnPayment } from "./settingsStore";
+import { getChatOptions } from "./settingsStore";
 import { clearPendingAction, getPendingAction, setPendingAction } from "./store";
 import type { ButtonAction } from "./types";
 
@@ -34,7 +34,7 @@ export async function handlePaymentAction(chatId: number, userId: number, dm: bo
   if (!group) return "Выберите футбольный чат";
   if (action.a === "payment_details") {
     const admin = await isChatAdmin(group, userId);
-    const configured = getPaymentDestination(group) || hasOwnPayment(group) || process.env.PAYMENT_DETAILS;
+    const configured = isCashPayment(group) || hasTransferDetails(group);
     const text = configured && (admin || getChatOptions(group).payment)
       ? paymentDetails(group)
       : "Реквизиты для оплаты пока недоступны.";

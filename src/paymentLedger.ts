@@ -6,7 +6,7 @@ import { getSessionForGame } from "./store";
 import * as api from "./maxApi";
 import { escapeHtml, mention, paymentDetailsLine, paymentHeader } from "./messageFormatter";
 import { getPayment } from "./settingsStore";
-import { receiptDestination } from "./paymentDetails";
+import { isCashPayment, receiptDestination, rememberPaymentDestination } from "./paymentDetails";
 import { paymentDetailsKeyboard } from "./keyboard";
 import { FootballSession } from "./types";
 
@@ -36,7 +36,14 @@ export interface PaymentRow {
   file_token: string | null;
 }
 
-export const receiptsEnabled = (chatId: number) => Boolean(receiptDestination(chatId));
+export const receiptsEnabled = (chatId: number, gameDate?: string) => Boolean(receiptDestination(chatId, gameDate));
+
+export function paymentLedgerEnabled(chatId: number, gameDate?: string): boolean {
+  if (isCashPayment(chatId, gameDate) || receiptsEnabled(chatId, gameDate)) return true;
+  return !gameDate && Boolean(db().prepare(`SELECT 1 FROM payments p
+    JOIN game_payment_methods m ON m.chat_id = p.chat_id AND m.game_date = p.game_date
+    WHERE p.chat_id = ? AND m.method = 'cash' LIMIT 1`).get(chatId));
+}
 export const isSettled = (r: PaymentRow) => r.status === "paid" || r.status === "manual";
 export const shortDate = (iso: string) => dateShort(new Date(iso));
 
@@ -67,6 +74,7 @@ export function ensureLedger(session: FootballSession): PaymentRow[] {
     "INSERT OR IGNORE INTO payments (chat_id, game_date, payer_id, payer_name, payer_profile, players, due, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   );
   db().transaction(() => {
+    rememberPaymentDestination(session.chatId, session.date);
     for (const [userId, players] of byUser) {
       const self = players.find((p) => p.profileName) ?? players[0];
       const name = self.profileName ? self.displayName : (self.addedByName ?? self.displayName);
@@ -108,7 +116,9 @@ export function buildLedgerText(chatId: number, gameDate: string): string {
   return [
     paymentHeader(chatId, gameDate),
     paymentDetailsLine(chatId, gameDate),
-    "📄 Чек (PDF) — сюда в чат или боту в личку, бот отметит оплату.",
+    isCashPayment(chatId, gameDate)
+      ? "После получения наличных администратор отметит оплату."
+      : "📄 Чек (PDF) — сюда в чат или боту в личку, бот отметит оплату.",
     "",
     `Оплатили ${rows.filter(isSettled).length} из ${rows.length}:`,
     ...rows.map(rowLine),
@@ -127,7 +137,7 @@ export async function refreshLedgerMessage(chatId: number, gameDate: string): Pr
   const mid = getLedgerMessageId(chatId, gameDate);
   if (!mid) return;
   await api
-    .editMessage(chatId, mid, { text: buildLedgerText(chatId, gameDate), format: "html", attachments: [paymentDetailsKeyboard(gameDate)] })
+    .editMessage(chatId, mid, { text: buildLedgerText(chatId, gameDate), format: "html", attachments: [paymentDetailsKeyboard(chatId, gameDate)] })
     .catch((err) => console.warn("[payments] не удалось обновить список оплаты:", err instanceof Error ? err.message : err));
 }
 

@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { getChatOptions, getPayment } from "./settingsStore";
+import { config } from "./config";
+import { getChatOptions, getPayment, hasOwnPayment } from "./settingsStore";
 
 export interface PaymentDestination {
   kind: "phone" | "card";
@@ -25,6 +26,27 @@ export function parsePaymentDestination(text: string): PaymentDestination | unde
 }
 
 const destinationKey = (chatId: number) => `payment_destination:${chatId}`;
+export const CASH_PAYMENT_TEXT = "💵 Оплата наличными";
+
+export function isCashPayment(chatId: number, gameDate?: string): boolean {
+  const cash = getChatOptions(chatId).cashPayment === true;
+  if (!gameDate) return cash;
+  const saved = db().prepare("SELECT method FROM game_payment_methods WHERE chat_id = ? AND game_date = ?")
+    .get(chatId, gameDate) as { method: "cash" | "transfer" } | undefined;
+  if (saved) return saved.method === "cash";
+  if (!cash) return false;
+
+  // Оплаты, открытые до появления режима наличных, были переводами.
+  return !db().prepare(`
+    SELECT 1 FROM game_payment_destinations WHERE chat_id = @chatId AND game_date = @gameDate
+    UNION ALL SELECT 1 FROM payments WHERE chat_id = @chatId AND game_date = @gameDate
+    UNION ALL SELECT 1 FROM sessions WHERE chat_id = @chatId AND json_extract(data, '$.date') = @gameDate
+      AND json_extract(data, '$.paymentMessageId') IS NOT NULL
+    UNION ALL SELECT 1 FROM archived_sessions WHERE chat_id = @chatId AND json_extract(data, '$.date') = @gameDate
+      AND json_extract(data, '$.paymentMessageId') IS NOT NULL
+    LIMIT 1
+  `).get({ chatId, gameDate });
+}
 
 export function getPaymentDestination(chatId: number, gameDate?: string): PaymentDestination | undefined {
   const saved = gameDate && db().prepare("SELECT destination AS value FROM game_payment_destinations WHERE chat_id = ? AND game_date = ?")
@@ -37,12 +59,22 @@ export function setPaymentDestination(chatId: number, value: PaymentDestination)
   db().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(destinationKey(chatId), JSON.stringify(value));
 }
 
+export function hasTransferDetails(chatId: number): boolean {
+  if (getPaymentDestination(chatId) || process.env.PAYMENT_DETAILS) return true;
+  return hasOwnPayment(chatId) && getPayment(chatId).details !== config.paymentDetails;
+}
+
 export function rememberPaymentDestination(chatId: number, gameDate: string): void {
-  const destination = getPaymentDestination(chatId);
-  if (destination) {
-    db().prepare("INSERT OR IGNORE INTO game_payment_destinations (chat_id, game_date, destination) VALUES (?, ?, ?)")
-      .run(chatId, gameDate, JSON.stringify(destination));
-  }
+  db().transaction(() => {
+    const cash = isCashPayment(chatId, gameDate);
+    db().prepare("INSERT OR IGNORE INTO game_payment_methods (chat_id, game_date, method) VALUES (?, ?, ?)")
+      .run(chatId, gameDate, cash ? "cash" : "transfer");
+    const destination = cash ? undefined : getPaymentDestination(chatId);
+    if (destination) {
+      db().prepare("INSERT OR IGNORE INTO game_payment_destinations (chat_id, game_date, destination) VALUES (?, ?, ?)")
+        .run(chatId, gameDate, JSON.stringify(destination));
+    }
+  })();
 }
 
 export function destinationText(destination: PaymentDestination, masked = false): string {
@@ -55,12 +87,13 @@ export function destinationText(destination: PaymentDestination, masked = false)
 }
 
 export function paymentDetails(chatId: number, gameDate?: string): string {
+  if (isCashPayment(chatId, gameDate)) return CASH_PAYMENT_TEXT;
   const destination = getPaymentDestination(chatId, gameDate);
   return destination ? destinationText(destination) : getPayment(chatId).details;
 }
 
 export function receiptDestination(chatId: number, gameDate?: string): ReceiptDestination | undefined {
   const options = getChatOptions(chatId);
-  if (options.receiptVerification === false) return;
+  if (options.receiptVerification === false || isCashPayment(chatId, gameDate)) return;
   return getPaymentDestination(chatId, gameDate) ?? options.receipts;
 }

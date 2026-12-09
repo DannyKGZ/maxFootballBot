@@ -1,6 +1,6 @@
 import { getChatOptions, getMaxPlayers, getPayment } from "./settingsStore";
 import { MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAttendance";
-import { paymentDetails } from "./paymentDetails";
+import { isCashPayment, paymentDetails } from "./paymentDetails";
 import { config } from "./config";
 import { currentScheduleText } from "./scheduleLogic";
 import { getSession, getVoteSession } from "./store";
@@ -50,7 +50,7 @@ function reminders(chatId: number): Block {
     ].filter(Boolean);
     out.push(`💰 Оплата ${payment.amount} ₽ с игрока основы: ${paymentDetails(chatId)}. Напоминания каждый час ${when.join(" и ")}.`);
   }
-  if (opts.receipts) out.push("📄 После оплаты пришлите PDF-чек в чат или боту в личку: сумма = сколько вы записали × цена. Фото — на ручную проверку.");
+  if (opts.receipts && !isCashPayment(chatId)) out.push("📄 После оплаты пришлите PDF-чек в чат или боту в личку: сумма = сколько вы записали × цена. Фото — на ручную проверку.");
   return out;
 }
 
@@ -141,6 +141,7 @@ function adminHelpBlocks(groupChatId: number, userId: number): Block[] {
       "• /реквизиты НОМЕР — телефон или карта для оплаты и PDF-чеков. После | можно добавить банк и имя",
       "• «💳 Реквизиты» → «✏️ Заменить реквизиты» в личке — поменять номер выбранного чата",
       "• /оплата 350 — сумма с игрока (оплата включится); /оплата выкл",
+      "• /оплата наличными — напоминать об оплате наличными, расчёт отмечает админ. /оплата переводом — вернуть переводы",
       "• /напоминания 0 2 — напоминать за 0 ч до игры и 2 ч после; /напоминания сброс",
       "• /должники — кто не оплатил (месяц: /должники 9, все: /должники все); в личке и кнопкой «💰 Должники и чеки» — с файлами чеков на проверке; /оплатил 5 — отметить по номеру",
     ],

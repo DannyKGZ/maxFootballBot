@@ -1,13 +1,13 @@
 import * as api from "./maxApi";
 import { NOT_ADMIN } from "./format";
-import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, receiptsEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow } from "./paymentLedger";
+import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, paymentLedgerEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow } from "./paymentLedger";
 import { isGameCancelled } from "./gameCancellations";
 import { hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAttendance";
 import { applyMaxPlayers, isChatAdmin } from "./sessionLogic";
 import { getChatOptions, getMaxPlayers, getPayment, hasOwnPayment, setChatOptions, setMaxPlayers, setPayment } from "./settingsStore";
 import { getSession } from "./store";
 import { db } from "./db";
-import { destinationText, getPaymentDestination, parsePaymentDestination, rememberPaymentDestination, setPaymentDestination } from "./paymentDetails";
+import { CASH_PAYMENT_TEXT, destinationText, getPaymentDestination, hasTransferDetails, isCashPayment, parsePaymentDestination, rememberPaymentDestination, setPaymentDestination } from "./paymentDetails";
 import type { PaymentDestination } from "./paymentDetails";
 import { paymentDetailsKeyboard } from "./keyboard";
 
@@ -21,7 +21,7 @@ export const PAYMENT_RE = /^\/(оплата|payment)(?:\s+([\s\S]+))?$/i;
 
 export const PAYMENT_DESTINATION_RE = /^\/реквизиты(?:\s+([\s\S]+))?$/i;
 
-const HELP = "Сумма с игрока — /оплата 350. Номер для перевода — /реквизиты.\n/оплата выкл или /оплата вкл — переключить оплату. /оплата сброс — вернуть сумму по умолчанию.";
+const HELP = "Сумма с игрока — /оплата 350. Номер для перевода — /реквизиты.\n/оплата наличными или /оплата переводом — способ оплаты. /оплата выкл или /оплата вкл — переключить напоминания. /оплата сброс — вернуть сумму по умолчанию.";
 export const PAYMENT_DESTINATION_INPUT = "Укажите телефон или номер карты. После | можно добавить банк и имя.";
 const DESTINATION_HELP = `${PAYMENT_DESTINATION_INPUT}\nНапример /реквизиты +7 900 000-00-00 | Банк, Имя`;
 
@@ -42,6 +42,9 @@ export function savePaymentDestination(chatId: number, destination: PaymentDesti
     setPaymentDestination(chatId, destination);
     setChatOptions(chatId, { receiptVerification: true });
   })();
+  if (isCashPayment(chatId)) {
+    return `✅ Реквизиты для перевода сохранены — ${destinationText(destination, true)}. Переключить способ оплаты — /оплата переводом.`;
+  }
   return `✅ Реквизиты сохранены — ${destinationText(destination, true)}. Бот покажет их при оплате и использует для проверки PDF-чеков.`;
 }
 
@@ -50,9 +53,12 @@ export async function paymentCommand(groupChatId: number, userId: number, arg?: 
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
   const text = arg?.trim();
   const destination = getPaymentDestination(groupChatId);
-  const detailsLabel = () => destination ? destinationText(destination, true) : getPayment(groupChatId).details;
+  const cash = isCashPayment(groupChatId);
+  const transferReady = hasTransferDetails(groupChatId);
+  const detailsLabel = () => cash ? CASH_PAYMENT_TEXT : destination ? destinationText(destination, true) : getPayment(groupChatId).details;
   if (!text) {
     if (!getChatOptions(groupChatId).payment) return `💰 Оплата в этом чате выключена.\n\n${HELP}`;
+    if (cash) return `${CASH_PAYMENT_TEXT} — ${getPayment(groupChatId).amount} ₽ с игрока.\n\n${HELP}`;
     const defaultLabel = !destination && !hasOwnPayment(groupChatId) ? " (по умолчанию из .env)" : "";
     return `Сейчас: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}${defaultLabel}.\n\n${HELP}`;
   }
@@ -60,23 +66,35 @@ export async function paymentCommand(groupChatId: number, userId: number, arg?: 
     setChatOptions(groupChatId, { payment: false });
     return "💰 Оплата выключена: напоминаний и блока оплаты в составах нет. Включить: /оплата вкл";
   }
+  if (/^наличными$/i.test(text)) {
+    setChatOptions(groupChatId, { payment: true, cashPayment: true });
+    return `✅ Наличными — ${getPayment(groupChatId).amount} ₽ с игрока. Для оплат, которые ещё не открыты.`;
+  }
+  if (/^переводом$/i.test(text)) {
+    if (!transferReady) return "Сначала укажите номер для перевода командой /реквизиты.";
+    setChatOptions(groupChatId, { payment: true, cashPayment: undefined });
+    return "✅ Оплата переводом включена для оплат, которые ещё не открыты.";
+  }
   if (/^(вкл|включить|on)$/i.test(text)) {
-    if (!destination && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return `Сначала задайте сумму и реквизиты.\n\n${HELP}`;
+    if (!cash && !transferReady) return `Сначала задайте сумму и реквизиты.\n\n${HELP}`;
     setChatOptions(groupChatId, { payment: true });
+    if (cash) return `✅ Оплата наличными включена — ${getPayment(groupChatId).amount} ₽ с игрока.`;
     return `💰 Оплата включена: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}.`;
   }
   if (/^(сброс|reset)$/i.test(text)) {
     setPayment(groupChatId, null);
+    if (cash) return `♻️ Сумма по умолчанию — ${getPayment(groupChatId).amount} ₽ с игрока наличными.`;
     return `♻️ Оплата снова по умолчанию: ${getPayment(groupChatId).amount} ₽ с игрока на ${detailsLabel()}.`;
   }
   const m = text.match(/^(\d{1,6})(?:\s*(?:₽|руб\.?|р\.?))?(?:\s+([\s\S]+))?$/i);
   if (!m) return `Не понял сумму.\n\n${HELP}`;
-  if (destination && m[2]) return `Для смены номера используйте /реквизиты. Сумма задаётся командой /оплата ${m[1]}.`;
-  if (!destination && !m[2] && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return `Сначала укажите номер командой /реквизиты.\n\n${HELP}`;
+  if ((destination || cash) && m[2]) return `Для смены номера используйте /реквизиты. Сумма задаётся командой /оплата ${m[1]}.`;
+  if (!cash && !m[2] && !transferReady) return `Сначала укажите номер командой /реквизиты.\n\n${HELP}`;
   const details = m[2]?.trim() ?? getPayment(groupChatId).details;
   if (details.length > 300) return "Слишком длинные реквизиты — не больше 300 символов.";
   setPayment(groupChatId, { amount: Number(m[1]), details });
   setChatOptions(groupChatId, { payment: true });
+  if (cash) return `✅ ${m[1]} ₽ с игрока наличными.`;
   return `✅ Оплата этого чата: ${m[1]} ₽ с игрока на ${destination ? detailsLabel() : details}.`;
 }
 
@@ -148,7 +166,7 @@ const shownKey = (chatId: number, userId: number) => `${chatId}:${userId}`;
 
 export async function debtorsCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
-  if (!receiptsEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
+  if (!paymentLedgerEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
   const period = parseMonth(arg);
   if (period === null) return "Не понял месяц. Примеры: /должники, /должники 9, /должники сентябрь, /должники все.";
   const rows = debtors(groupChatId, period);
@@ -167,7 +185,7 @@ export async function debtorsCommand(groupChatId: number, userId: number, arg?: 
 
 export async function paidCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
-  if (!receiptsEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
+  if (!paymentLedgerEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
   const nums = (arg ?? "").split(/[\s,]+/).filter(Boolean).map(Number);
   if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1)) return "Укажите номер из /должники, например: /оплатил 5 (можно несколько: /оплатил 2 5)";
   const shown = lastShown.get(shownKey(groupChatId, userId));
@@ -219,7 +237,7 @@ export async function paymentListCommand(groupChatId: number, userId: number): P
     return;
   }
   
-  if (!receiptsEnabled(groupChatId)) {
+  if (!paymentLedgerEnabled(groupChatId, s.date)) {
     await api.sendMessageToChat(groupChatId, { text: "В этом чате учёт оплаты (проверка чеков) не включён." });
     return;
   }
@@ -242,7 +260,7 @@ export async function paymentListCommand(groupChatId: number, userId: number): P
   const sent = await api.sendMessageToChat(groupChatId, {
     text, 
     format: "html",
-    attachments: [paymentDetailsKeyboard(s.date)],
+    attachments: [paymentDetailsKeyboard(groupChatId, s.date)],
     notify: false 
   });
   if (isGameCancelled(groupChatId, s.date)) {

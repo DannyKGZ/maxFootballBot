@@ -76,6 +76,7 @@ export interface ChatOptions {
   legend: boolean; // 🏆 легенда: 1-й в каждой записи, легенда года по итогам MVP
   maniska: boolean; // 👕 манишкаНосец и кнопка «Кто забрал манишки?»
   payment: boolean; // 💰 оплата: напоминания и блок оплаты в составах
+  cashPayment?: boolean; // для новых оплат принимать наличные
   mvpCongrats: boolean; // 🎉 поздравление победителям MVP
   sticky: boolean; // 📌 дележка и голосование держатся внизу чата, пока идут
   reminderBefore: number; // ⏰ напоминание о составе за N ч до игры (0 — нет)

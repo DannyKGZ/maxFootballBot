@@ -4,10 +4,10 @@ import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
 import { chatTitle } from "./dmTarget";
 import { toggleRole } from "./rolesLogic";
 import { isChatAdmin } from "./sessionLogic";
-import { ChatOptions, getChatOptions, getMaxPlayers, getPayment, hasOwnPayment, setChatOptions } from "./settingsStore";
+import { ChatOptions, getChatOptions, getMaxPlayers, getPayment, setChatOptions } from "./settingsStore";
 import { MIN_GAME_PLAYERS } from "./gameAttendance";
 import { ButtonAction } from "./types";
-import { destinationText, getPaymentDestination, paymentDetails, receiptDestination } from "./paymentDetails";
+import { destinationText, getPaymentDestination, hasTransferDetails, isCashPayment, paymentDetails, receiptDestination } from "./paymentDetails";
 
 /**
  * ⚙️ Настройки чата (только админ): /настройки или кнопка в личке. Кнопки
@@ -103,10 +103,11 @@ export async function handleSettingsAction(groupChatId: number, replyChatId: num
   if (key === "legend" || key === "maniska") {
     toast = await toggleRole(groupChatId, key, !o[key]);
   } else if (key === "payment") {
-    if (!o.payment && !getPaymentDestination(groupChatId) && !hasOwnPayment(groupChatId) && !process.env.PAYMENT_DETAILS) return "Сначала задайте номер командой /реквизиты.";
+    if (!o.payment && !isCashPayment(groupChatId) && !hasTransferDetails(groupChatId)) return "Сначала задайте номер командой /реквизиты.";
     setChatOptions(groupChatId, { payment: !o.payment });
     toast = o.payment ? "💰 Оплата выключена" : "💰 Оплата включена";
   } else if (key === "receipts") {
+    if (isCashPayment(groupChatId)) return "Полученные наличные отмечает администратор.";
     const enabled = Boolean(receiptDestination(groupChatId));
     if (getPaymentDestination(groupChatId)) {
       setChatOptions(groupChatId, { receiptVerification: !enabled });

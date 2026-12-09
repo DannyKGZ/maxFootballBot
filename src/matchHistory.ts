@@ -78,12 +78,14 @@ export function pruneMatchHistory(now = Date.now()): void {
   db().transaction(() => {
     db().prepare("DELETE FROM match_history WHERE expires_at <= ?").run(now);
     db().prepare("DELETE FROM mvp_announcements WHERE expires_at <= ?").run(now);
-    db().prepare(`DELETE FROM game_payment_destinations AS d
+    for (const table of ["game_payment_destinations", "game_payment_methods"]) {
+      db().prepare(`DELETE FROM ${table} AS d
       WHERE datetime(d.game_date, '+6 months') <= datetime(?, 'unixepoch') AND NOT EXISTS (
         SELECT 1 FROM payments p
         WHERE p.chat_id = d.chat_id AND p.game_date = d.game_date AND p.status IN ('unpaid', 'review')
           AND NOT EXISTS (SELECT 1 FROM game_cancellations c WHERE c.chat_id = p.chat_id AND c.game_date = p.game_date)
       )`).run(now / 1000);
+    }
   })();
 }
 

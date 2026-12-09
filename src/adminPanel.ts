@@ -1,5 +1,5 @@
 import { KeyboardButton } from "./maxApi";
-import { receiptsEnabled } from "./paymentLedger";
+import { paymentLedgerEnabled } from "./paymentLedger";
 import { sendDebtorsWithReceipts } from "./paymentLogic";
 import { config } from "./config";
 import * as api from "./maxApi";
@@ -49,7 +49,7 @@ export async function sendPanel(dmChatId: number, userId: number): Promise<void>
     return;
   }
   // Чат с проверкой чеков — кнопка «💰 Должники и чеки».
-  const debtorsRow: KeyboardButton[][] = receiptsEnabled(group)
+  const debtorsRow: KeyboardButton[][] = paymentLedgerEnabled(group)
     ? [[{ type: "callback", text: "💰 Должники и чеки", payload: JSON.stringify({ a: "adm_debtors" }) }]]
     : [];
   await api.sendMessageToChat(dmChatId, { text: await statusText(group), attachments: [adminKeyboard([...switchRow, ...debtorsRow])] });

@@ -12,7 +12,7 @@ import {
   shortDate,
   updateRow,
 } from "./paymentLedger";
-import { normalizePhone, receiptDestination, ReceiptDestination } from "./paymentDetails";
+import { isCashPayment, normalizePhone, receiptDestination, ReceiptDestination } from "./paymentDetails";
 import { MaxUser } from "./types";
 
 /**
@@ -38,7 +38,7 @@ function openRowFor(userId: number): PaymentRow | undefined {
   const rows = db()
     .prepare("SELECT * FROM payments WHERE payer_id = ? AND status NOT IN ('paid', 'manual') ORDER BY game_date DESC, id DESC")
     .all(userId) as PaymentRow[];
-  return rows.find((r) => config.chatIds.includes(r.chat_id) && receiptsEnabled(r.chat_id) && canCollectPayment(r.chat_id, r.game_date));
+  return rows.find((r) => config.chatIds.includes(r.chat_id) && receiptsEnabled(r.chat_id, r.game_date) && canCollectPayment(r.chat_id, r.game_date));
 }
 
 async function pdfText(bytes: Uint8Array): Promise<string> {
@@ -92,7 +92,7 @@ function openRowIn(chatId: number, userId: number): PaymentRow | undefined {
        WHERE p.chat_id = ? AND p.payer_id = ? AND c.chat_id IS NULL AND p.status NOT IN ('paid', 'manual')
        ORDER BY p.game_date DESC`)
     .all(chatId, userId) as PaymentRow[];
-  return rows.find((r) => canCollectPayment(chatId, r.game_date));
+  return rows.find((r) => receiptsEnabled(chatId, r.game_date) && canCollectPayment(chatId, r.game_date));
 }
 
 export async function downloadPdf(rawUrl: string): Promise<Uint8Array> {
@@ -181,6 +181,12 @@ export async function handleReceipt(chatId: number, user: MaxUser, attachments: 
   const who = inGroup ? `${user.first_name.trim()}: ` : "";
   if (!row) {
     if (inGroup) return false;
+    const pending = db().prepare("SELECT chat_id, game_date FROM payments WHERE payer_id = ? AND status IN ('unpaid', 'review')")
+      .all(user.user_id) as Array<Pick<PaymentRow, "chat_id" | "game_date">>;
+    if (pending.some((p) => config.chatIds.includes(p.chat_id) && isCashPayment(p.chat_id, p.game_date) && canCollectPayment(p.chat_id, p.game_date))) {
+      await reply("За игру можно рассчитаться наличными. Оплату отметит администратор.");
+      return true;
+    }
     await reply("Неоплаченных игр нет 👍");
     return true;
   }

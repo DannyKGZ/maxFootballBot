@@ -1,6 +1,7 @@
 import { ButtonAction, VoteCandidate } from "./types";
 import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
 import { progressBar } from "./messageFormatter";
+import { isCashPayment } from "./paymentDetails";
 
 function encodePayload(action: ButtonAction): string {
   return JSON.stringify(action);
@@ -19,10 +20,11 @@ export function callbackButton(text: string, action: ButtonAction): KeyboardButt
   return { type: "callback", text, payload: encodePayload(action) };
 }
 
-export function paymentDetailsKeyboard(date: string): InlineKeyboardAttachment {
+export function paymentDetailsKeyboard(chatId: number, date: string): InlineKeyboardAttachment {
+  const text = isCashPayment(chatId, date) ? "💵 Наличные" : "💳 Реквизиты";
   return {
     type: "inline_keyboard",
-    payload: { buttons: [[callbackButton("💳 Реквизиты", { a: "payment_details", date })]] },
+    payload: { buttons: [[callbackButton(text, { a: "payment_details", date })]] },
   };
 }
 

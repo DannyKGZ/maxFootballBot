@@ -1,7 +1,7 @@
 import { getChatOptions } from "./settingsStore";
 import { isGameCancelled } from "./gameCancellations";
 import { hasEnoughPlayers } from "./gameAttendance";
-import { buildLedgerText, ensureLedger, receiptsEnabled, setLedgerMessage } from "./paymentLedger";
+import { buildLedgerText, ensureLedger, paymentLedgerEnabled, setLedgerMessage } from "./paymentLedger";
 import { config, isManagedChat } from "./config";
 import * as api from "./maxApi";
 import { buildPaymentText, buildReminderText } from "./messageFormatter";
@@ -80,8 +80,8 @@ async function notifySession(session: FootballSession, now: number, save: (s: Fo
         continue;
       }
       if (!hasEnoughPlayers(session)) continue;
-      // Чат с проверкой чеков: живой список оплаты, упоминаются только те, кто ничего не прислал.
-      const ledger = receiptsEnabled(session.chatId);
+      // Для наличных и переводов с чеками ведём список оплаты.
+      const ledger = paymentLedgerEnabled(session.chatId, session.date);
       if (ledger && !ensureLedger(session).some((r) => r.status === "unpaid")) continue; // все оплатили или прислали чек
       if (session.paymentMessageId) {
         // Прошлое напоминание об оплате заменяем новым, чтобы не копились.
@@ -92,7 +92,7 @@ async function notifySession(session: FootballSession, now: number, save: (s: Fo
       const res = await api.sendMessageToChat(session.chatId, {
         text: ledger ? buildLedgerText(session.chatId, session.date) : buildPaymentText(session, slot.phase!, slot.hours),
         format: "html",
-        attachments: [paymentDetailsKeyboard(session.date)],
+        attachments: [paymentDetailsKeyboard(session.chatId, session.date)],
       });
       if (isGameCancelled(session.chatId, session.date) || !hasEnoughPlayers(session)) {
         await api.deleteMessage(session.chatId, res.message.body.mid).catch(() => undefined);

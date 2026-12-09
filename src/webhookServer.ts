@@ -36,7 +36,6 @@ import {
   remindersCommand,
 } from "./paymentLogic";
 import * as receipts from "./receiptLogic";
-import { receiptsEnabled } from "./paymentLedger";
 import { handleAwaitedPayment, handlePaymentAction, isPaymentAction } from "./paymentUi";
 import * as scheduleLogic from "./scheduleLogic";
 import * as voteLogic from "./voteLogic";
@@ -192,7 +191,7 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
 
   // Чек об оплате: файл/фото боту в личку или в чат с проверкой чеков (receiptLogic.ts). Стикеры не считаем.
   const files = (message.body?.attachments ?? []).filter((a) => ["file", "image"].includes((a as { type?: string }).type ?? ""));
-  if (chatId && userId && files.length && (dm || (isManagedChat(chatId) && receiptsEnabled(chatId)))) {
+  if (chatId && userId && files.length && (dm || isManagedChat(chatId))) {
     if (await receipts.handleReceipt(chatId, message.sender, files, !dm, text)) return;
   }
 
