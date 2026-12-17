@@ -1,3 +1,4 @@
+import { ensureGameId, gameAt, gameById } from "./gameIdentity";
 import { dateShort } from "./format";
 import { db } from "./db";
 import { isGameCancelled } from "./gameCancellations";
@@ -24,6 +25,7 @@ export interface PaymentRow {
   id: number;
   chat_id: number;
   game_date: string;
+  game_id: number | null;
   payer_id: number;
   payer_name: string;
   payer_profile: string;
@@ -42,19 +44,21 @@ export const receiptsEnabled = (chatId: number, gameDate?: string) => Boolean(re
 export function paymentLedgerEnabled(chatId: number, gameDate?: string): boolean {
   if (isCashPayment(chatId, gameDate) || receiptsEnabled(chatId, gameDate)) return true;
   return !gameDate && Boolean(db().prepare(`SELECT 1 FROM payments p
-    JOIN game_payment_methods m ON m.chat_id = p.chat_id AND m.game_date = p.game_date
+    JOIN game_payment_methods m ON m.chat_id = p.chat_id AND (m.game_id = p.game_id OR ((m.game_id IS NULL OR p.game_id IS NULL) AND m.game_date = p.game_date))
     WHERE p.chat_id = ? AND m.method = 'cash' LIMIT 1`).get(chatId));
 }
 export const isSettled = (r: PaymentRow) => r.status === "paid" || r.status === "manual";
 export const shortDate = (iso: string) => dateShort(new Date(iso));
 
 export function ledgerRows(chatId: number, gameDate: string): PaymentRow[] {
-  return db().prepare("SELECT * FROM payments WHERE chat_id = ? AND game_date = ? ORDER BY id").all(chatId, gameDate) as PaymentRow[];
+  return db().prepare("SELECT * FROM payments WHERE chat_id = ? AND (game_id = ? OR (game_id IS NULL AND game_date = ?)) ORDER BY id")
+    .all(chatId, gameAt(chatId, gameDate)?.id ?? null, gameDate) as PaymentRow[];
 }
 
-export function canCollectPayment(chatId: number, gameDate: string): boolean {
+export function canCollectPayment(chatId: number, gameDate: string, gameId?: number | null): boolean {
+  if (gameId != null && gameById(chatId, gameId)?.scheduled_at !== gameDate) return false;
   if (isGameCancelled(chatId, gameDate)) return false;
-  const session = getSessionForGame(chatId, gameDate);
+  const session = getSessionForGame(chatId, gameDate, gameId ?? gameAt(chatId, gameDate)?.id);
   return !session || hasEnoughPlayers(session);
 }
 
@@ -65,6 +69,7 @@ export function getRow(id: number): PaymentRow | undefined {
 /** Строки учёта игры (создаются один раз — по основе на момент первого напоминания об оплате). */
 export function ensureLedger(session: FootballSession): PaymentRow[] {
   if (!hasEnoughPlayers(session) || isGameCancelled(session.chatId, session.date)) return [];
+  const gameId = session.gameId ?? ensureGameId(session.chatId, session.date, session.originalDate);
   const existing = ledgerRows(session.chatId, session.date);
   if (existing.length) return existing;
   const unit = getPayment(session.chatId).amount;
@@ -72,7 +77,7 @@ export function ensureLedger(session: FootballSession): PaymentRow[] {
   const byUser = new Map<number, typeof main>();
   for (const p of main) byUser.set(p.userId, [...(byUser.get(p.userId) ?? []), p]);
   const insert = db().prepare(
-    "INSERT OR IGNORE INTO payments (chat_id, game_date, payer_id, payer_name, payer_profile, players, due, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO payments (chat_id, game_date, game_id, payer_id, payer_name, payer_profile, players, due, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   db().transaction(() => {
     rememberPaymentDestination(session.chatId, session.date);
@@ -80,7 +85,7 @@ export function ensureLedger(session: FootballSession): PaymentRow[] {
       const self = players.find((p) => p.profileName) ?? players[0];
       const name = self.profileName ? self.displayName : (self.addedByName ?? self.displayName);
       const profile = self.profileName ?? self.addedByFullName ?? self.addedByName ?? self.displayName;
-      insert.run(session.chatId, session.date, userId, name, profile, JSON.stringify(players.map((p) => p.displayName)), players.length * unit, Date.now());
+      insert.run(session.chatId, session.date, gameId, userId, name, profile, JSON.stringify(players.map((p) => p.displayName)), players.length * unit, Date.now());
     }
   })();
   return ledgerRows(session.chatId, session.date);
@@ -125,7 +130,7 @@ export function undoPaymentMark(chatId: number, actorId: number, eventId: number
     if (!event || !["unpaid", "review"].includes(event.before_status)) return;
     const row = getRow(event.payment_id);
     if (!row || row.chat_id !== chatId || row.status !== "manual" || row.paid !== event.after_paid ||
-        row.updated_at !== event.at || !canCollectPayment(chatId, row.game_date)) return;
+        row.updated_at !== event.at || !canCollectPayment(chatId, row.game_date, row.game_id)) return;
     const latest = d.prepare("SELECT id FROM payment_events WHERE chat_id = ? AND payment_id = ? ORDER BY id DESC LIMIT 1").get(chatId, row.id) as { id: number } | undefined;
     if (latest?.id !== event.id) return;
     updateRow(chatId, row.id, { status: event.before_status, paid: event.before_paid, note: event.before_note },
@@ -167,8 +172,17 @@ export function buildLedgerText(chatId: number, gameDate: string): string {
 
 const msgKey = (chatId: number, gameDate: string) => `pay_msg:${chatId}:${gameDate}`;
 
+const stableMsgKey = (chatId: number, gameId: number) => "pay_game:" + chatId + ":" + gameId;
+
 export function setLedgerMessage(chatId: number, gameDate: string, mid: string): void {
-  db().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(msgKey(chatId, gameDate), JSON.stringify({ mid }));
+  const d = db();
+  d.transaction(() => {
+    const put = d.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+    const value = JSON.stringify({ mid });
+    put.run(stableMsgKey(chatId, ensureGameId(chatId, gameDate)), value);
+    // Keep the date projection readable by the previous release.
+    put.run(msgKey(chatId, gameDate), value);
+  })();
 }
 
 /** Перерисовать сообщение «💰 Оплата» этой игры (после оплаты/отметки админом). */
@@ -182,7 +196,9 @@ export async function refreshLedgerMessage(chatId: number, gameDate: string): Pr
 }
 
 export function getLedgerMessageId(chatId: number, gameDate: string): string | undefined {
-  const row = db().prepare("SELECT value FROM meta WHERE key = ?").get(msgKey(chatId, gameDate)) as { value: string } | undefined;
+  const gameId = gameAt(chatId, gameDate)?.id;
+  const pick = db().prepare("SELECT value FROM meta WHERE key = ?");
+  const row = ((gameId && pick.get(stableMsgKey(chatId, gameId))) || pick.get(msgKey(chatId, gameDate))) as { value: string } | undefined;
   return row ? (JSON.parse(row.value) as { mid: string }).mid : undefined;
 }
 
@@ -218,7 +234,7 @@ export function debtors(chatId: number, period: ReturnType<typeof parseMonth>): 
        WHERE p.chat_id = ? AND c.chat_id IS NULL AND p.status NOT IN ('paid', 'manual') ORDER BY p.game_date, p.id`)
     .all(chatId) as PaymentRow[];
   return rows.filter((r) => {
-    if (!canCollectPayment(chatId, r.game_date)) return false;
+    if (!canCollectPayment(chatId, r.game_date, r.game_id)) return false;
     if (!period || period === "all") return true;
     const t = new Date(r.game_date).getTime();
     return t >= period.from.getTime() && t < period.to.getTime();

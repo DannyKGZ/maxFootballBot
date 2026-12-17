@@ -38,7 +38,7 @@ function openRowFor(userId: number): PaymentRow | undefined {
   const rows = db()
     .prepare("SELECT * FROM payments WHERE payer_id = ? AND status NOT IN ('paid', 'manual') ORDER BY game_date DESC, id DESC")
     .all(userId) as PaymentRow[];
-  return rows.find((r) => config.chatIds.includes(r.chat_id) && receiptsEnabled(r.chat_id, r.game_date) && canCollectPayment(r.chat_id, r.game_date));
+  return rows.find((r) => config.chatIds.includes(r.chat_id) && receiptsEnabled(r.chat_id, r.game_date) && canCollectPayment(r.chat_id, r.game_date, r.game_id));
 }
 
 async function pdfText(bytes: Uint8Array): Promise<string> {
@@ -92,7 +92,7 @@ function openRowIn(chatId: number, userId: number): PaymentRow | undefined {
        WHERE p.chat_id = ? AND p.payer_id = ? AND c.chat_id IS NULL AND p.status NOT IN ('paid', 'manual')
        ORDER BY p.game_date DESC`)
     .all(chatId, userId) as PaymentRow[];
-  return rows.find((r) => receiptsEnabled(chatId, r.game_date) && canCollectPayment(chatId, r.game_date));
+  return rows.find((r) => receiptsEnabled(chatId, r.game_date) && canCollectPayment(chatId, r.game_date, r.game_id));
 }
 
 export async function downloadPdf(rawUrl: string): Promise<Uint8Array> {
@@ -199,7 +199,7 @@ export async function handleReceipt(chatId: number, user: MaxUser, attachments: 
   const file = pdf ?? files[0];
   const reason = db().transaction(() => {
     const current = getRow(row.id);
-    if (!current || isSettled(current) || !canCollectPayment(current.chat_id, current.game_date)) return undefined;
+    if (!current || isSettled(current) || !canCollectPayment(current.chat_id, current.game_date, current.game_id)) return undefined;
     let note = check.reason;
     if (check.hash && !db().prepare("INSERT OR IGNORE INTO receipts (hash, chat_id, payer_id, at) VALUES (?, ?, ?, ?)")
       .run(check.hash, row.chat_id, user.user_id, Date.now()).changes) note = "этот чек уже присылали";

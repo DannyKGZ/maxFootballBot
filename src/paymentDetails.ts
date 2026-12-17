@@ -1,3 +1,4 @@
+import { ensureGameId, gameAt } from "./gameIdentity";
 import { db } from "./db";
 import { config } from "./config";
 import { getChatOptions, getPayment, hasOwnPayment } from "./settingsStore";
@@ -31,8 +32,8 @@ export const CASH_PAYMENT_TEXT = "💵 Оплата наличными";
 export function isCashPayment(chatId: number, gameDate?: string): boolean {
   const cash = getChatOptions(chatId).cashPayment === true;
   if (!gameDate) return cash;
-  const saved = db().prepare("SELECT method FROM game_payment_methods WHERE chat_id = ? AND game_date = ?")
-    .get(chatId, gameDate) as { method: "cash" | "transfer" } | undefined;
+  const saved = db().prepare("SELECT method FROM game_payment_methods WHERE chat_id = ? AND (game_id = ? OR (game_id IS NULL AND game_date = ?))")
+    .get(chatId, gameAt(chatId, gameDate)?.id ?? null, gameDate) as { method: "cash" | "transfer" } | undefined;
   if (saved) return saved.method === "cash";
   if (!cash) return false;
 
@@ -49,8 +50,8 @@ export function isCashPayment(chatId: number, gameDate?: string): boolean {
 }
 
 export function getPaymentDestination(chatId: number, gameDate?: string): PaymentDestination | undefined {
-  const saved = gameDate && db().prepare("SELECT destination AS value FROM game_payment_destinations WHERE chat_id = ? AND game_date = ?")
-    .get(chatId, gameDate) as { value: string } | undefined;
+  const saved = gameDate && db().prepare("SELECT destination AS value FROM game_payment_destinations WHERE chat_id = ? AND (game_id = ? OR (game_id IS NULL AND game_date = ?))")
+    .get(chatId, gameAt(chatId, gameDate)?.id ?? null, gameDate) as { value: string } | undefined;
   const row = saved || db().prepare("SELECT value FROM meta WHERE key = ?").get(destinationKey(chatId)) as { value: string } | undefined;
   return row ? JSON.parse(row.value) as PaymentDestination : undefined;
 }
@@ -66,13 +67,14 @@ export function hasTransferDetails(chatId: number): boolean {
 
 export function rememberPaymentDestination(chatId: number, gameDate: string): void {
   db().transaction(() => {
+    const gameId = ensureGameId(chatId, gameDate);
     const cash = isCashPayment(chatId, gameDate);
-    db().prepare("INSERT OR IGNORE INTO game_payment_methods (chat_id, game_date, method) VALUES (?, ?, ?)")
-      .run(chatId, gameDate, cash ? "cash" : "transfer");
+    db().prepare("INSERT OR IGNORE INTO game_payment_methods (chat_id, game_date, game_id, method) VALUES (?, ?, ?, ?)")
+      .run(chatId, gameDate, gameId, cash ? "cash" : "transfer");
     const destination = cash ? undefined : getPaymentDestination(chatId);
     if (destination) {
-      db().prepare("INSERT OR IGNORE INTO game_payment_destinations (chat_id, game_date, destination) VALUES (?, ?, ?)")
-        .run(chatId, gameDate, JSON.stringify(destination));
+      db().prepare("INSERT OR IGNORE INTO game_payment_destinations (chat_id, game_date, game_id, destination) VALUES (?, ?, ?, ?)")
+        .run(chatId, gameDate, gameId, JSON.stringify(destination));
     }
   })();
 }

@@ -28,10 +28,12 @@ module.exports = {
     try {
       const current = game(-1);
       current.date = original;
+      delete current.gameId;
       d.prepare("UPDATE sessions SET data = ? WHERE chat_id = -1").run(JSON.stringify(current));
     } finally { d.close(); }
     await t.startBot();
     const config = settings();
+    const gameId = game(-1).gameId;
     const other = get(-2);
     const originalRoster = JSON.stringify(game(-1).players);
     const groupRoster = game(-1).messageId;
@@ -76,13 +78,28 @@ module.exports = {
     await t.click(1, panel, "📅 Изменить дату", dm);
     await t.say(1, label(nextDay(2)), dm);
     const moved = toISO(nextDay(2), "21:35");
-    t.ok(game(-1).date === moved && game(-1).messageId === groupRoster &&
+    t.ok(game(-1).date === moved && game(-1).gameId === gameId && game(-1).messageId === groupRoster &&
       JSON.stringify(game(-1).players) === originalRoster && get(-2) === other && settings() === config, "перенос сохраняет состав, карточку, настройки и второй чат");
+    const identity = t.query("SELECT original_date, scheduled_at FROM football_games WHERE chat_id = -1 AND id = ?", gameId)[0];
+    t.ok(Number.isInteger(gameId) && identity?.original_date === original && identity?.scheduled_at === moved,
+      "оба переноса используют один ID и только обновляют дату");
+    await t.stopBot();
+    await t.startBot();
+    t.ok(game(-1).gameId === gameId && game(-1).date === moved, "ID и новая дата сохраняются после рестарта");
     const move = t.query("SELECT original_date,moved_date FROM game_moves WHERE chat_id = -1")[0];
     t.ok(move?.original_date === original && move?.moved_date === moved, "исходная публикация подавляется после двух переносов");
 
     await t.click(1, panel, "‹ Главное меню", dm);
     await t.click(1, panel, "⚽ Игра", dm);
+    const paydb = new Database(path.join(t.dataDir, "bot.db"));
+    try {
+      paydb.prepare("INSERT INTO payments (chat_id,game_id,game_date,payer_id,payer_name,payer_profile,players,due,paid,status) VALUES (-1,?,?,2,'Рома','Рома','[]',350,350,'paid')").run(gameId, moved);
+    } finally { paydb.close(); }
+    await t.click(1, panel, "🕒 Изменить время", dm);
+    await t.say(1, "22:15", dm);
+    t.ok(/Оплата или голосование уже открыты/.test(t.all(dmOf(1)).pop().text) && game(-1).date === moved &&
+      t.query("SELECT game_id,paid FROM payments WHERE chat_id = -1")[0]?.paid === 350,
+      "если оплата уже началась, перенос блокируется без изменения платежей");
     await t.click(1, panel, "🚫 Отменить игру", dm);
     const confirmation = t.find(/^Отменить только игру/, dmOf(1));
     t.ok(confirmation && game(-1).date === moved, "отмена требует отдельного подтверждения");

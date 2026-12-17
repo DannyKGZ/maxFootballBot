@@ -67,7 +67,7 @@ async function tick(now = Date.now()): Promise<void> {
   for (const session of [...current, ...archived]) {
     const game = new Date(session.date);
     if (!isManagedChat(session.chatId) || !needsAttendanceCheck(session) || game.getTime() > now) continue;
-    if (getSessionForGame(session.chatId, session.date) !== session) continue;
+    if (getSessionForGame(session.chatId, session.date, session.gameId) !== session) continue;
     const count = mainPlayerCount(session);
     if (count < MIN_GAME_PLAYERS) {
       const notice = `🚫 Игра ${dateFull(game)} в ${timeHM(game)} не состоялась. В основе собралось ${count} из ${MIN_GAME_PLAYERS} игроков.`;

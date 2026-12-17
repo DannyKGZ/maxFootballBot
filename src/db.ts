@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS match_history (
   PRIMARY KEY (chat_id, game_at)
 );
 CREATE INDEX IF NOT EXISTS match_history_expiry ON match_history (expires_at);
+CREATE TABLE IF NOT EXISTS football_games (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+  original_date TEXT NOT NULL, scheduled_at TEXT NOT NULL,
+  UNIQUE (chat_id, original_date), UNIQUE (chat_id, scheduled_at)
+);
 CREATE TABLE IF NOT EXISTS game_moves (
   chat_id INTEGER NOT NULL, original_date TEXT NOT NULL, moved_date TEXT NOT NULL,
   PRIMARY KEY (chat_id, original_date)
@@ -142,6 +147,7 @@ function upgradeSchema(d: Database.Database): void {
     d.exec("ALTER TABLE payments ADD COLUMN file_type TEXT");
     d.exec("ALTER TABLE payments ADD COLUMN file_token TEXT");
   }
+  migrateGameIdentity(d);
   if (!cols.some((c) => c.name === "year_count")) {
     // Счёт игрового года: бот работает с осени 2026 — все прошлые победы относятся к текущему году.
     d.exec("ALTER TABLE mvp_players ADD COLUMN year_count INTEGER NOT NULL DEFAULT 0");
@@ -168,6 +174,22 @@ function upgradeSchema(d: Database.Database): void {
     d.prepare("INSERT INTO meta (key, value) VALUES ('per_chat_settings', ?)").run(String(first));
     if (old) console.log(`[db] расписание, время игры и шапка записи теперь свои у каждого чата — прежние отданы чату ${first}`);
   }
+}
+
+/** Additive only: backfill stable links without changing dates, payment state, or chat settings. */
+function migrateGameIdentity(d: Database.Database): void {
+  const sources = ["payments", "game_payment_methods", "game_payment_destinations"] as const;
+  d.transaction(() => {
+    d.exec("INSERT OR IGNORE INTO football_games (chat_id, original_date, scheduled_at) SELECT chat_id, original_date, moved_date FROM game_moves");
+    for (const table of sources) {
+      const cols = d.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>;
+      if (!cols.some((col) => col.name === "game_id")) d.exec("ALTER TABLE " + table + " ADD COLUMN game_id INTEGER");
+      d.exec("INSERT OR IGNORE INTO football_games (chat_id, original_date, scheduled_at) SELECT DISTINCT chat_id, game_date, game_date FROM " + table + " WHERE game_id IS NULL");
+      d.exec("UPDATE " + table + " SET game_id = (SELECT id FROM football_games g WHERE g.chat_id = " + table +
+        ".chat_id AND g.scheduled_at = " + table + ".game_date) WHERE game_id IS NULL");
+      d.exec("CREATE INDEX IF NOT EXISTS " + table + "_by_game ON " + table + " (chat_id, game_id)");
+    }
+  })();
 }
 
 // ---- Перенос старых JSON-файлов (один раз) ----

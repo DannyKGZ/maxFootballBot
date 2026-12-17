@@ -1,3 +1,4 @@
+import { gameAt } from "./gameIdentity";
 import { config } from "./config";
 import { db } from "./db";
 import { dmTarget } from "./dmTarget";
@@ -121,13 +122,14 @@ function moveBlocker(session: FootballSession, next: Date): string | undefined {
   if (isGameCancelled(group, date) || (date !== original && isGamePublicationSuppressed(group, date))) {
     return "Это время уже относится к другой отменённой или перенесённой игре.";
   }
-  if (getArchivedSession(group)?.date === date ||
+  const targetId = gameAt(group, date)?.id;
+  if ((targetId !== undefined && targetId !== session.gameId) || getArchivedSession(group)?.date === date ||
       db().prepare("SELECT 1 FROM game_moves WHERE chat_id = ? AND moved_date = ? AND original_date <> ?")
         .get(group, date, original) ||
       (date !== original && +computeNextGameDate(group, new Date(+next - 1)) === +next)) {
     return "В это время уже есть другая игра.";
   }
-  if (session.paymentMessageId || getVoteSession(group)?.gameDate === session.date || session.voteAutoStarted ||
+  if (session.paymentMessageId || (session.gameId !== undefined ? getVoteSession(group)?.gameId === session.gameId : getVoteSession(group)?.gameDate === session.date) || session.voteAutoStarted ||
       db().prepare("SELECT 1 FROM payments WHERE chat_id = ? AND game_date IN (?, ?)").get(group, session.date, date) ||
       db().prepare("SELECT 1 FROM game_payment_destinations WHERE chat_id = ? AND game_date IN (?, ?)").get(group, session.date, date) ||
       db().prepare("SELECT 1 FROM game_payment_methods WHERE chat_id = ? AND game_date IN (?, ?)").get(group, session.date, date) ||

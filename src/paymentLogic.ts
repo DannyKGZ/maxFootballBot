@@ -230,7 +230,7 @@ export async function paidCommand(groupChatId: number, userId: number, arg?: str
       const row = expected && getRow(expected.id);
       if (!row || row.chat_id !== groupChatId) return { error: "Нет номера " + n + " в списке. Обновите /должники." } as const;
       if (isGameCancelled(groupChatId, row.game_date)) return { error: "Игра для оплаты №" + n + " отменена. Обновите /должники." } as const;
-      if (!canCollectPayment(groupChatId, row.game_date)) return { error: "Для игры по оплате №" + n + " пока не набрался состав. Обновите /должники." } as const;
+      if (!canCollectPayment(groupChatId, row.game_date, row.game_id)) return { error: "Для игры по оплате №" + n + " пока не набрался состав. Обновите /должники." } as const;
       if (row.status !== expected.status || row.updated_at !== expected.updated_at || row.due !== expected.due ||
           row.paid !== expected.paid || row.payer_id !== expected.payer_id || row.game_date !== expected.game_date ||
           (row.status !== "unpaid" && row.status !== "review")) return { error: "Запись №" + n + " изменилась. Обновите /должники." } as const;

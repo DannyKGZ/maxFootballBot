@@ -1,3 +1,4 @@
+import { gameAt } from "./gameIdentity";
 import { ButtonAction, VoteCandidate } from "./types";
 import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
 import { progressBar } from "./messageFormatter";
@@ -28,7 +29,7 @@ export function paymentDetailsKeyboard(chatId: number, date: string): InlineKeyb
   const text = isCashPayment(chatId, date) ? "💵 Наличные" : "💳 Реквизиты";
   return {
     type: "inline_keyboard",
-    payload: { buttons: [[callbackButton(text, { a: "payment_details", date })]] },
+    payload: { buttons: [[callbackButton(text, { a: "payment_details", date, gameId: gameAt(chatId, date)?.id })]] },
   };
 }
 

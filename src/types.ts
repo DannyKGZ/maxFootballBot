@@ -16,6 +16,7 @@ export interface Player {
 
 export interface FootballSession {
   chatId: number;
+  gameId?: number; // assigned on create or legacy load
   messageId: string | null; // body.mid сообщения со списком (для PUT /messages)
   players: Player[];
   date: string; // ISO-строка даты/времени игры
@@ -80,6 +81,7 @@ export interface VoteRecord {
 
 export interface VoteSession {
   chatId: number;
+  gameId?: number;
   gameDate: string; // ISO-дата матча, за который идёт голосование (session.date на момент старта)
   candidates: VoteCandidate[];
   // Сколько голосов доступно каждому: по числу его записей в ОСНОВЕ (себя + друзей).
@@ -167,7 +169,7 @@ export type AdminPage = "home" | "mvp" | "manage" | "payments" | "player" | "hel
 // Payload инлайн-кнопок, которые генерирует бот (см. src/keyboard.ts)
 export type ButtonAction =
   | { a: "contacts" }
-  | { a: "payment_details"; date?: string }
+  | { a: "payment_details"; date?: string; gameId?: number }
   | { a: "payment_replace"; group: number }
   | { a: "payment_replace_cancel"; prompt: number }
   | { a: "history_list"; g: number; p: number }

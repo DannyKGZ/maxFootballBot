@@ -1,3 +1,4 @@
+import { ensureGameId, gameAt, gameById, gameMatches } from "./gameIdentity";
 import { db } from "./db";
 import { config } from "./config";
 import { FootballSession, PendingAction, VoteSession } from "./types";
@@ -34,10 +35,16 @@ export function getAllSessions(): FootballSession[] {
 export function setSession(session: FootballSession): void {
   if (isGameCancelled(session.chatId, session.date)) return;
   db().transaction(() => {
+    bindSession(session);
     db().prepare("INSERT OR REPLACE INTO sessions (chat_id, data) VALUES (?, ?)").run(session.chatId, JSON.stringify(session));
     rememberPlayedMatch(session);
   })();
   sessions.set(session.chatId, session);
+}
+
+function bindSession(session: FootballSession): void {
+  if (session.gameId !== undefined && gameById(session.chatId, session.gameId)?.scheduled_at === session.date) return;
+  session.gameId = ensureGameId(session.chatId, session.date, session.originalDate);
 }
 
 /** Preserves the roster/message identity while suppressing the original cron slot. */
@@ -45,6 +52,7 @@ export function moveOpenSession(session: FootballSession, date: string): void {
   if (sessions.get(session.chatId) !== session || isGameCancelled(session.chatId, date)) {
     throw new Error("Cannot move a stale session or into a cancelled slot");
   }
+  bindSession(session);
   const original = session.originalDate ?? session.date;
   const next = { ...session, date, originalDate: date === original ? undefined : original };
   const d = db();
@@ -55,6 +63,9 @@ export function moveOpenSession(session: FootballSession, date: string): void {
       d.prepare("INSERT INTO game_moves (chat_id, original_date, moved_date) VALUES (?, ?, ?) ON CONFLICT(chat_id, original_date) DO UPDATE SET moved_date = excluded.moved_date")
         .run(session.chatId, original, date);
     }
+    const changed = d.prepare("UPDATE football_games SET scheduled_at = ? WHERE chat_id = ? AND id = ? AND scheduled_at = ?")
+      .run(date, session.chatId, session.gameId, session.date);
+    if (changed.changes !== 1) throw new Error("Game changed before move");
     d.prepare("UPDATE sessions SET data = ? WHERE chat_id = ?").run(JSON.stringify(next), session.chatId);
   }).immediate();
   Object.assign(session, next);
@@ -69,8 +80,8 @@ export function getArchivedSession(chatId: number): FootballSession | undefined 
   return archived.get(chatId);
 }
 
-export function getSessionForGame(chatId: number, gameDate: string): FootballSession | undefined {
-  return [getSession(chatId), getArchivedSession(chatId)].find((session) => session?.date === gameDate);
+export function getSessionForGame(chatId: number, gameDate: string, gameId?: number): FootballSession | undefined {
+  return [getSession(chatId), getArchivedSession(chatId)].find((session) => gameMatches(session, gameDate, gameId));
 }
 
 export function getAllArchivedSessions(): FootballSession[] {
@@ -80,6 +91,7 @@ export function getAllArchivedSessions(): FootballSession[] {
 export function setArchivedSession(session: FootballSession): void {
   if (isGameCancelled(session.chatId, session.date)) return;
   db().transaction(() => {
+    bindSession(session);
     db().prepare("INSERT OR REPLACE INTO archived_sessions (chat_id, data) VALUES (?, ?)").run(session.chatId, JSON.stringify(session));
     rememberPlayedMatch(session);
   })();
@@ -138,6 +150,7 @@ export function getAllVoteSessions(): VoteSession[] {
 
 export function setVoteSession(vote: VoteSession): void {
   if (isGameCancelled(vote.chatId, vote.gameDate)) return;
+  vote.gameId ??= ensureGameId(vote.chatId, vote.gameDate);
   votes.set(vote.chatId, vote);
   db().prepare("INSERT OR REPLACE INTO votes (chat_id, data) VALUES (?, ?)").run(vote.chatId, JSON.stringify(vote));
 }
@@ -147,9 +160,11 @@ export function cancelStoredGame(chatId: number, gameDate: string, reason: Cance
   const current = sessions.get(chatId);
   const previous = archived.get(chatId);
   const vote = votes.get(chatId);
-  const cancelCurrent = current?.date === gameDate;
-  const cancelPrevious = previous?.date === gameDate;
-  const cancelVote = vote?.gameDate === gameDate;
+  const targetId = gameAt(chatId, gameDate)?.id;
+  const cancelCurrent = gameMatches(current, gameDate, targetId);
+  const cancelPrevious = gameMatches(previous, gameDate, targetId);
+  const cancelVote = vote !== undefined && (targetId !== undefined && vote.gameId !== undefined
+    ? vote.gameId === targetId : vote.gameDate === gameDate);
   const session = cancelCurrent ? current : cancelPrevious ? previous : undefined;
   const d = db();
   const changed = d.transaction(() => {
@@ -177,7 +192,7 @@ export function deleteVoteSession(chatId: number): void {
 
 export function commitVoteResult(vote: VoteSession, persistResult: () => void): void {
   const current = sessions.get(vote.chatId);
-  const finished = current?.date === vote.gameDate ? { ...current, mvpDone: true } : undefined;
+  const finished = current && gameMatches(current, vote.gameDate, vote.gameId) ? { ...current, mvpDone: true } : undefined;
   db().transaction(() => {
     persistResult();
     if (finished) db().prepare("UPDATE sessions SET data = ? WHERE chat_id = ?").run(JSON.stringify(finished), vote.chatId);
@@ -237,17 +252,22 @@ export function setRatingMessage(chatId: number, messageId: string): void {
 export function loadSessionsFromDisk(): void {
   const d = db();
   const rows = (table: string) => d.prepare(`SELECT data FROM ${table}`).all() as Array<{ data: string }>;
-  for (const r of rows("sessions")) {
-    const s = JSON.parse(r.data) as FootballSession;
-    if (!isGameCancelled(s.chatId, s.date)) sessions.set(s.chatId, s);
-  }
-  for (const r of rows("archived_sessions")) {
-    const s = JSON.parse(r.data) as FootballSession;
-    if (!isGameCancelled(s.chatId, s.date)) archived.set(s.chatId, s);
+  for (const [table, cache] of [["sessions", sessions], ["archived_sessions", archived]] as const) {
+    for (const r of rows(table)) {
+      const session = JSON.parse(r.data) as FootballSession;
+      if (isGameCancelled(session.chatId, session.date)) continue;
+      const previousId = session.gameId;
+      bindSession(session);
+      if (previousId !== session.gameId) d.prepare("UPDATE " + table + " SET data = ? WHERE chat_id = ?")
+        .run(JSON.stringify(session), session.chatId);
+      cache.set(session.chatId, session);
+    }
   }
   for (const r of rows("votes")) {
     const v = JSON.parse(r.data) as VoteSession;
-    if (!isGameCancelled(v.chatId, v.gameDate)) votes.set(v.chatId, v);
+    if (isGameCancelled(v.chatId, v.gameDate)) continue;
+    if (v.gameId === undefined) setVoteSession(v);
+    else votes.set(v.chatId, v);
   }
   for (const r of rows("pending_actions")) {
     const p = JSON.parse(r.data) as PendingAction;

@@ -147,6 +147,7 @@ async function openVote(chatId: number, session = pickGameForVote(chatId)): Prom
   const vote: VoteSession = {
     chatId,
     gameDate: session.date,
+    gameId: session.gameId,
     candidates,
     creditsByVoter: buildCredits(main.map((p) => p.userId)),
     voterNames: voterNamesFrom(main),
@@ -157,12 +158,13 @@ async function openVote(chatId: number, session = pickGameForVote(chatId)): Prom
   };
 
   openingVotes.set(chatId, vote);
+  const moved = () => session.date !== vote.gameDate;
   const stopped = () => openingVotes.get(chatId) !== vote || !getChatOptions(chatId).mvpVoting;
   try {
     // Кнопка манишек публикуется перед голосованием.
     await postManiskaPrompt(session).catch((err) => console.warn("[voteLogic] не удалось отправить кнопку манишек:", err instanceof Error ? err.message : err));
     if (stopped()) return "disabled";
-    if (isGameCancelled(chatId, session.date)) return "no_session";
+    if (moved() || isGameCancelled(chatId, session.date)) return "no_session";
     if (!hasEnoughPlayers(session)) return "not_enough_players";
 
     const res = await api.sendMessageToChat(chatId, {
@@ -174,7 +176,7 @@ async function openVote(chatId: number, session = pickGameForVote(chatId)): Prom
       await removeVoteButtons(chatId, vote.messageId);
       return "disabled";
     }
-    if (isGameCancelled(chatId, session.date) || !hasEnoughPlayers(session)) {
+    if (moved() || isGameCancelled(chatId, session.date) || !hasEnoughPlayers(session)) {
       await api.deleteMessage(chatId, vote.messageId).catch(() => undefined);
       return "no_session";
     }
@@ -215,7 +217,7 @@ function voterNamesFrom(players: FootballSession["players"]): Record<number, str
 function ensureVoterNames(vote: VoteSession): void {
   const missing = Object.keys(vote.creditsByVoter).some((id) => !vote.voterNames[Number(id)]);
   if (!missing) return;
-  const game = [getSession(vote.chatId), getArchivedSession(vote.chatId)].find((s) => s?.date === vote.gameDate);
+  const game = getSessionForGame(vote.chatId, vote.gameDate, vote.gameId);
   if (!game) return;
   const derived = voterNamesFrom(game.players.filter((p) => !p.isReserve));
   for (const id of Object.keys(vote.creditsByVoter)) vote.voterNames[Number(id)] ??= derived[Number(id)];
@@ -338,7 +340,7 @@ export async function finishVote(chatId: number, adminUserId: number): Promise<F
 }
 
 function canUseVote(vote: VoteSession): boolean {
-  const game = getSessionForGame(vote.chatId, vote.gameDate);
+  const game = getSessionForGame(vote.chatId, vote.gameDate, vote.gameId);
   return !game || hasEnoughPlayers(game);
 }
 
@@ -346,7 +348,7 @@ function canUseVote(vote: VoteSession): boolean {
 function winnerHolder(vote: VoteSession, name: string): RoleHolder | null {
   const c = vote.candidates.find((x) => x.displayName === name);
   if (!c || c.ownerId === undefined) return null;
-  const game = [getSession(vote.chatId), getArchivedSession(vote.chatId)].find((s) => s?.date === vote.gameDate);
+  const game = getSessionForGame(vote.chatId, vote.gameDate, vote.gameId);
   const p = game?.players.find((x) => x.userId === c.ownerId && x.displayName === name && Boolean(x.profileName) === Boolean(c.isSelf));
   if (c.isSelf) {
     return { userId: c.ownerId, self: true, displayName: name, lastName: p?.lastName, profileName: p?.profileName ?? name, since: Date.now() };
@@ -371,7 +373,7 @@ export async function finalizeVote(chatId: number, reason: boolean | "all_voted"
   if (!vote || !getChatOptions(chatId).mvpVoting || !canUseVote(vote)) return;
 
   const winners = getVoteWinners(vote);
-  const game = getSessionForGame(chatId, vote.gameDate);
+  const game = getSessionForGame(chatId, vote.gameDate, vote.gameId);
   const note =
     reason === "all_voted"
       ? "\n\nПроголосовали все."

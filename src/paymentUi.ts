@@ -1,3 +1,4 @@
+import { gameById } from "./gameIdentity";
 import { chatTitle, dmTarget } from "./dmTarget";
 import { NOT_ADMIN } from "./format";
 import { callbackButton } from "./keyboard";
@@ -19,8 +20,9 @@ export function isPaymentAction(action: ButtonAction): action is PaymentAction {
 export async function handlePaymentAction(chatId: number, userId: number, dm: boolean, action: PaymentAction): Promise<string> {
   if (!dm) {
     if (action.a !== "payment_details" || !action.date || !Number.isFinite(Date.parse(action.date))) return "Откройте личное меню бота";
-    if (!canCollectPayment(chatId, action.date)) return "Оплата за эту игру недоступна";
-    return paymentDetails(chatId, action.date);
+    const date = action.gameId === undefined ? action.date : gameById(chatId, action.gameId)?.scheduled_at;
+    if (!date || !canCollectPayment(chatId, date, action.gameId)) return "Оплата за эту игру недоступна";
+    return paymentDetails(chatId, date);
   }
 
   if (action.a === "payment_replace_cancel") {
