@@ -40,6 +40,26 @@ export function setSession(session: FootballSession): void {
   sessions.set(session.chatId, session);
 }
 
+/** Preserves the roster/message identity while suppressing the original cron slot. */
+export function moveOpenSession(session: FootballSession, date: string): void {
+  if (sessions.get(session.chatId) !== session || isGameCancelled(session.chatId, date)) {
+    throw new Error("Cannot move a stale session or into a cancelled slot");
+  }
+  const original = session.originalDate ?? session.date;
+  const next = { ...session, date, originalDate: date === original ? undefined : original };
+  const d = db();
+  d.transaction(() => {
+    if (date === original) {
+      d.prepare("DELETE FROM game_moves WHERE chat_id = ? AND original_date = ?").run(session.chatId, original);
+    } else {
+      d.prepare("INSERT INTO game_moves (chat_id, original_date, moved_date) VALUES (?, ?, ?) ON CONFLICT(chat_id, original_date) DO UPDATE SET moved_date = excluded.moved_date")
+        .run(session.chatId, original, date);
+    }
+    d.prepare("UPDATE sessions SET data = ? WHERE chat_id = ?").run(JSON.stringify(next), session.chatId);
+  }).immediate();
+  Object.assign(session, next);
+}
+
 export function deleteSession(chatId: number): void {
   sessions.delete(chatId);
   db().prepare("DELETE FROM sessions WHERE chat_id = ?").run(chatId);

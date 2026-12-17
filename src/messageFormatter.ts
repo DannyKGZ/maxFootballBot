@@ -54,7 +54,7 @@ export function roleTag(session: FootballSession, player: Player): string {
 }
 
 export function buildRosterText(session: FootballSession): string {
-  const header = rosterTitle(session);
+  const header = [rosterTitle(session), session.gameDescription].filter(Boolean).join("\n\n");
 
   if (session.players.length === 0) {
     return `${header}\n\nПока никого. Записаться: «+», друга — «+Имя».`;

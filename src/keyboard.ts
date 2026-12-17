@@ -33,40 +33,40 @@ export function paymentDetailsKeyboard(chatId: number, date: string): InlineKeyb
 }
 
 /** «Кого удалить из списка?» — по кнопке на каждую запись пользователя + «Отмена». */
-export function removeChoiceKeyboard(userId: number, names: string[]): InlineKeyboardAttachment {
+export function removeChoiceKeyboard(userId: number, names: string[], group: number, sessionCreatedAt: number): InlineKeyboardAttachment {
   return {
     type: "inline_keyboard",
     payload: {
       buttons: [
-        ...names.map((n) => [callbackButton(n, { a: "rm_pick", u: userId, n })]),
+        ...names.map((n) => [callbackButton(n, { a: "rm_pick", u: userId, n, g: group, sessionCreatedAt })]),
         [callbackButton("Отмена", { a: "remove_no", u: userId })],
       ],
     },
   };
 }
 
-/**
- * Кнопки под сообщением записи в групповом чате — только для участников.
- * Инлайн-клавиатуру в группе видят все, поэтому админские кнопки живут в
- * личном чате админа с ботом (см. adminKeyboard и adminPanel.ts).
- */
-export function rosterKeyboard(): InlineKeyboardAttachment {
+/** Общая клавиатура записи: «Игра» видна всем, остальное управление проверяет права. */
+export function rosterKeyboard(session: { chatId: number; createdAt: number; date: string }): InlineKeyboardAttachment {
   return {
     type: "inline_keyboard",
     payload: {
       buttons: [
         [callbackButton("➕ Записаться", { a: "join" }), callbackButton("➖ Убрать себя", { a: "leave" })],
         [callbackButton("🏆 Рейтинг MVP", { a: "show_mvp" }), callbackButton("ℹ️ Инструкция", { a: "help" })],
+        [callbackButton("⚽ Игра", { a: "game_open_group", g: session.chatId, sessionCreatedAt: session.createdAt, gameDate: session.date })],
       ],
     },
   };
 }
 
 /** Кнопки участника в личном чате с ботом — действуют на запись общего чата. */
-export function userMenuRows(panelChat?: number): KeyboardButton[][] {
+export function userMenuRows(panelChat?: number, mode?: "join" | "leave" | "choose" | "admin-game"): KeyboardButton[][] {
   const btn = (label: string, action: ButtonAction) => callbackButton(label, panelChat === undefined ? action : { ...action, panelChat });
   return [
-    [btn("➕ Записаться", { a: "join" }), btn("➖ Убрать себя", { a: "leave" })],
+    [
+      ...(mode === "leave" || mode === "choose" ? [] : [btn("➕ Записаться", { a: "join" })]),
+      ...(mode === "join" || mode === "admin-game" ? [] : [btn(mode === "choose" ? "➖ Кого убрать?" : "➖ Убрать себя", { a: "leave" })]),
+    ],
     [btn("📋 Статус", { a: "show_status" }), btn("🏆 Рейтинг MVP", { a: "show_mvp" })],
     [btn("✏️ Изменить имя", { a: "nick" })],
     [btn("💳 Реквизиты", { a: "payment_details" })],
@@ -74,21 +74,21 @@ export function userMenuRows(panelChat?: number): KeyboardButton[][] {
 }
 
 /** Меню участника в личке: запись, статус, рейтинг, инструкция. */
-export function userMenuKeyboard(extraRows: KeyboardButton[][] = []): InlineKeyboardAttachment {
+export function userMenuKeyboard(extraRows: KeyboardButton[][] = [], mode?: "join" | "leave" | "choose"): InlineKeyboardAttachment {
   return {
     type: "inline_keyboard",
-    payload: { buttons: [...extraRows, ...userMenuRows(), [callbackButton("ℹ️ Инструкция", { a: "help" })], [callbackButton("📬 Контакты", { a: "contacts" })]] },
+    payload: { buttons: [...extraRows, ...userMenuRows(undefined, mode), [callbackButton("ℹ️ Инструкция", { a: "help" })], [callbackButton("📬 Контакты", { a: "contacts" })]] },
   };
 }
 
 /** «Кого убрать из записи?» в личке — по кнопке на каждую свою запись + «Отмена». */
-export function dmRemoveKeyboard(userId: number, names: string[]): InlineKeyboardAttachment {
+export function dmRemoveKeyboard(userId: number, names: string[], group: number, sessionCreatedAt: number, origin?: string): InlineKeyboardAttachment {
   return {
     type: "inline_keyboard",
     payload: {
       buttons: [
-        ...names.map((n) => [callbackButton(`➖ ${n}`, { a: "dm_rm", u: userId, n })]),
-        [callbackButton("Отмена", { a: "dm_rm_cancel", u: userId })],
+        ...names.map((n) => [callbackButton(`➖ ${n}`, { a: "dm_rm", u: userId, n, panelChat: group, sessionCreatedAt, origin })]),
+        [callbackButton("Отмена", { a: "dm_rm_cancel", u: userId, panelChat: group })],
       ],
     },
   };

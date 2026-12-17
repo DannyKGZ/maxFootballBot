@@ -3,11 +3,11 @@ import * as api from "./maxApi";
 import { userMenuKeyboard } from "./keyboard";
 import { buildMvpRatingText } from "./messageFormatter";
 import { setOwnNickname } from "./sessionLogic";
-import { handlePrivateButton } from "./features/signup";
+import { handlePrivateButton, playerSignupMode } from "./features/signup";
 import { getMvpRating, getNickname, getSeasonStart } from "./settingsStore";
 import { buildStatusText } from "./statusInfo";
 import { chatChoiceRows, chatSwitchRow, chatTitle, dmTarget, setDmTarget, userChats } from "./dmTarget";
-import { sendPanel } from "./adminPanel";
+import { sendPanel, playerMenuMessage } from "./adminPanel";
 import { ButtonAction, MaxUser } from "./types";
 
 /**
@@ -44,7 +44,7 @@ export async function handleAwaitedNick(dmChatId: number, userId: number, text: 
   const key = `${dmChatId}:${userId}`;
   if (!awaitingNick.has(key) || text.startsWith("/")) return false;
   awaitingNick.delete(key);
-  await api.sendMessageToChat(dmChatId, { text: await applyNick(userId, text), attachments: [userMenuKeyboard(await chatSwitchRow(userId))] });
+  await api.sendMessageToChat(dmChatId, { text: await applyNick(userId, text), attachments: [userMenuKeyboard(await chatSwitchRow(userId), playerSignupMode(await dmTarget(userId), userId))] });
   return true;
 }
 
@@ -59,18 +59,26 @@ export async function handleDmUserAction(
   action: ButtonAction,
   dialogMessageId?: string,
   eventId?: string,
+  isAdminMenu = false,
 ): Promise<string> {
   const group = await dmTarget(user.user_id);
   if (!group) return "CHAT_IDS (CHAT_ID) не задан в .env";
-  const menu = async () => userMenuKeyboard(await chatSwitchRow(user.user_id));
+  const menu = async () => userMenuKeyboard(await chatSwitchRow(user.user_id), playerSignupMode(group, user.user_id));
   const dropDialog = () => (dialogMessageId ? api.deleteMessage(dmChatId, dialogMessageId).catch(() => undefined) : undefined);
 
   switch (action.a) {
     case "join":
     case "leave":
     case "dm_rm":
-    case "dm_rm_cancel":
-      return handlePrivateButton(group, dmChatId, user, action, dialogMessageId, eventId);
+    case "dm_rm_cancel": {
+      const origin = action.a === "dm_rm" ? action.origin :
+        !isAdminMenu && (action.a === "join" || action.a === "leave") ? dialogMessageId : undefined;
+      const result = await handlePrivateButton(group, dmChatId, user, action, dialogMessageId, eventId, origin);
+      if (origin && await dmTarget(user.user_id) === group) {
+        await api.editMessage(dmChatId, origin, await playerMenuMessage(group, user.user_id)).catch(() => undefined);
+      }
+      return result;
+    }
     case "show_status":
       await api.sendMessageToChat(dmChatId, { text: buildStatusText(group), attachments: [await menu()] });
       return "Статус ниже";

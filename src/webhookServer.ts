@@ -43,6 +43,7 @@ import {
 import * as receipts from "./receiptLogic";
 import { handleAwaitedPayment, handlePaymentAction, isPaymentAction } from "./paymentUi";
 import * as scheduleLogic from "./scheduleLogic";
+import { isGameEditAction, handleGameEditAction, handleAwaitedGameEdit, openGroupGame } from "./gameEdit";
 import * as voteLogic from "./voteLogic";
 import { MaxUpdate, MaxUser } from "./types";
 import { noteChatActivity } from "./stickyLogic";
@@ -213,6 +214,7 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
 
   if (dm) {
     // Ответы на вопросы бота (новое имя, имя в редакторе, время расписания).
+    if (await handleAwaitedGameEdit(chatId, userId, text)) return;
     if (await handleAwaitedPayment(chatId, userId, text)) return;
     if (await handleAwaitedNick(chatId, userId, text)) return;
     if (await rosterEdit.handleAwaitedRename(chatId, userId, text)) return;
@@ -223,6 +225,8 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
     return;
   }
 
+  if (await handleAwaitedGameEdit(chatId, userId, text, true,
+    message.link?.type === "reply" ? message.link.message?.mid : undefined)) return;
   // Ручной ввод времени на шаге диалога расписания.
   if (await scheduleLogic.handleAwaitedTime(chatId, userId, text)) return;
   if (await runTextCommand({ group: chatId, reply: chatId, user: message.sender, userId, dm, text })) return;
@@ -297,6 +301,13 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
   }
 
   const isDialog = message?.recipient?.chat_type === "dialog";
+  if (action.a === "game_open_group" || isGameEditAction(action)) {
+    const notification = action.a === "game_open_group"
+      ? isDialog ? "Откройте активную запись в группе." : await openGroupGame(chatId, pressedByUserId, action, message?.body?.mid)
+      : await handleGameEditAction(chatId, pressedByUserId, action, !isDialog);
+    await api.answerCallback(chatId, callback.callback_id, { notification });
+    return;
+  }
   const needsChatContext = isSettingsAction(action) || action.a.startsWith("role_") || rosterEdit.isRosterEditAction(action);
   if (isDialog && needsChatContext && !("panelChat" in action)) {
     await api.answerCallback(chatId, callback.callback_id, { notification: "Этот экран устарел. Откройте раздел заново." });
@@ -367,7 +378,7 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
 
   // Кнопки участника в личке (записаться, статус, рейтинг…) — доступны всем.
   if (message?.recipient?.chat_type === "dialog" && isDmUserAction(action)) {
-    const notification = await handleDmUserAction(chatId, callback.user, action, message.body?.mid, eventId);
+    const notification = await handleDmUserAction(chatId, callback.user, action, message.body?.mid, eventId, "panelChat" in action);
     await api.answerCallback(chatId, callback.callback_id, { notification });
     return;
   }

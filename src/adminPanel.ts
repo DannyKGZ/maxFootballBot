@@ -1,3 +1,6 @@
+import { playerSignupMode } from "./features/signup";
+import { isSignupOpen } from "./gameDays";
+import { dateFull, timeHM } from "./format";
 import { adminMenuKeyboard, adminPageTitle, isAdminPage } from "./adminMenu";
 import { paymentLedgerEnabled } from "./paymentLedger";
 import { sendDebtorsWithReceipts } from "./paymentLogic";
@@ -32,6 +35,13 @@ async function statusText(group: number, page: AdminPage): Promise<string> {
   const signup = session ? (session.closedAt ? "закрыта" : "открыта") + " · игроков: " + session.players.length : "нет активной записи";
   const voting = vote ? `идёт, голосов ${vote.votes.length}` : "нет";
   const heading = "⚙️ Панель администратора — " + await chatTitle(group);
+  if (page === "game") {
+    if (!session || !isSignupOpen(session)) return heading + "\n\n⚽ Нет активной будущей игры.";
+    const date = new Date(session.date);
+    return heading + "\n\n⚽ " + dateFull(date) + " в " + timeHM(date) +
+      (session.gameDescription ? "\n" + session.gameDescription : "") +
+      "\nИзменения действуют только для этой игры.";
+  }
   return page === "home" ? heading + "\nЗапись: " + signup + "\nГолосование: " + voting : heading + "\n\n" + adminPageTitle[page];
 }
 
@@ -43,20 +53,24 @@ export async function sendPanel(dmChatId: number, userId: number): Promise<void>
     return;
   }
   if (!(await sessionLogic.isChatAdmin(group, userId))) {
-    const switchRow = await chatSwitchRow(userId);
-    // Участнику в личке — приветствие, его статус и кнопки меню (панель только для админов).
-    const header = config.chatIds.length > 1 ? `Чат: ${await chatTitle(group)}\n\n` : "";
-    await api.sendMessageToChat(dmChatId, { text: header + buildUserWelcome(group, userId), attachments: [userMenuKeyboard(switchRow)] });
+    await api.sendMessageToChat(dmChatId, await playerMenuMessage(group, userId));
     return;
   }
   await api.sendMessageToChat(dmChatId, await panelMessage(group, userId, "home"));
 }
 
+export async function playerMenuMessage(group: number, userId: number): Promise<api.NewMessageBody> {
+  const header = config.chatIds.length > 1 ? "Чат: " + await chatTitle(group) + "\n\n" : "";
+  return { text: header + buildUserWelcome(group, userId),
+    attachments: [userMenuKeyboard(await chatSwitchRow(userId), playerSignupMode(group, userId))] };
+}
+
 async function panelMessage(group: number, userId: number, page: AdminPage): Promise<api.NewMessageBody> {
   const switchRows = page === "home" ? await chatSwitchRow(userId) : [];
+  const game = getSession(group);
   return {
     text: await statusText(group, page),
-    attachments: [adminMenuKeyboard(group, page, switchRows, paymentLedgerEnabled(group))],
+    attachments: [adminMenuKeyboard(group, page, switchRows, paymentLedgerEnabled(group), game && isSignupOpen(game) ? game : undefined)],
   };
 }
 

@@ -20,6 +20,8 @@ export interface FootballSession {
   players: Player[];
   date: string; // ISO-строка даты/времени игры
   createdAt: number;
+  originalDate?: string; // время матча до первого разового переноса
+  gameDescription?: string; // описание только этой игры
   reminderSent?: boolean; // старый флаг напоминания (до появления notified)
   notified?: string[]; // какие уведомления уже разосланы: "reminder", "pay-3" … "pay+2"
   paymentMessageId?: string | null; // последнее напоминание об оплате — следующее его заменяет
@@ -117,6 +119,7 @@ export interface MaxMessageBody {
 }
 
 export interface MaxMessage {
+  link?: { type: "reply" | "forward"; message?: { mid?: string } } | null;
   sender: MaxUser;
   recipient: MaxRecipient;
   timestamp: number;
@@ -159,7 +162,7 @@ export interface MaxUpdate {
   [key: string]: unknown;
 }
 
-export type AdminPage = "home" | "mvp" | "manage" | "payments" | "player" | "help" | "mvp_reset";
+export type AdminPage = "home" | "mvp" | "manage" | "payments" | "player" | "help" | "mvp_reset" | "game";
 
 // Payload инлайн-кнопок, которые генерирует бот (см. src/keyboard.ts)
 export type ButtonAction =
@@ -170,7 +173,7 @@ export type ButtonAction =
   | { a: "history_list"; g: number; p: number }
   | { a: "history_match"; g: number; p: number; t: number; r: number }
   | { a: "remove_no"; u: number }
-  | { a: "rm_pick"; u: number; n: string } // выбор, кого из своих записей удалить (n = имя игрока)
+  | { a: "rm_pick"; u: number; n: string; g?: number; sessionCreatedAt?: number } // выбор, кого из своих записей удалить (n = имя игрока)
   | { a: "admin_restart" } // кнопка в самом списке — доступна всем, право проверяется на сервере
   | { a: "restart_yes"; u: number }
   | { a: "restart_no"; u: number }
@@ -195,6 +198,9 @@ export type ButtonAction =
   | { a: "mnk_undo" } // кнопка с именем забравшего: он нажимает — «я ошибся»
   // Редактор списка в личке админа (k — ключ игрока userId:joinedAt)
   | { a: "adm_edit" }
+  | { a: "game_open_group"; g: number; sessionCreatedAt: number; gameDate: string }
+  | { a: "game_edit"; op: "date" | "time" | "description" | "cancel"; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string }
+  | { a: "game_cancel_confirm"; u: number; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string; expiresAt: number }
   // Дележка на команды (k — ключ игрока)
   | { a: "adm_draft" }
   | { a: "dr_cap"; k: string }
@@ -205,8 +211,8 @@ export type ButtonAction =
   | { a: "ed_pick"; k: string }
   | { a: "ed_del"; k: string }
   | { a: "ed_ren"; k: string }
-  | { a: "dm_rm"; u: number; n: string } // в личке: убрать свою запись с именем n
-  | { a: "dm_rm_cancel"; u: number }
+  | { a: "dm_rm"; u: number; n: string; panelChat?: number; sessionCreatedAt?: number; origin?: string } // в личке: убрать свою запись с именем n
+  | { a: "dm_rm_cancel"; u: number; panelChat?: number }
   | { a: "help" }
   | { a: "adm_debtors" } // «💰 Должники и чеки» в панели админа
   | { a: "adm_settings" } // «⚙️ Настройки» в панели админа

@@ -1,0 +1,96 @@
+const path = require("node:path");
+const Database = require("better-sqlite3");
+const { dmOf } = require("../harness");
+const dm = { dm: true };
+const nextDay = (delta) => { const d = new Date(Date.now() + 3 * 3600000 + delta * 86400000); return d.toISOString().slice(0, 10); };
+const label = (day) => day.split("-").reverse().join(".");
+const toISO = (day, time) => new Date(day + "T" + time + ":00+03:00").toISOString();
+const publicationDay = new Date(nextDay(6) + "T12:00:00+03:00").getUTCDay();
+
+module.exports = {
+  name: "Одна игра: изменение даты, времени и описания, права и подтверждение отмены",
+  env: { CHAT_IDS: "-1,-2", CRON_SCHEDULE: "5 10 * * " + publicationDay },
+  async run(t) {
+    t.mock.state.chatAdmins = { "-1": [1], "-2": [1] };
+    t.mock.state.chatMembers = { "-1": [1, 2, 4], "-2": [1, 4] };
+    const get = chat => t.query("SELECT data FROM sessions WHERE chat_id = ?", chat)[0]?.data;
+    const game = chat => JSON.parse(get(chat) || "null");
+    const settings = () => JSON.stringify({
+      meta: t.query("SELECT key,value FROM meta WHERE key NOT LIKE 'dm_target:%' ORDER BY key"),
+      schedule: t.query("SELECT * FROM chat_schedule ORDER BY chat_id"),
+    });
+    await t.say(1, "/старт", { chat: -1 });
+    await t.say(2, "+", { chat: -1 });
+    await t.say(1, "/старт", { chat: -2 });
+    const original = toISO(nextDay(1), "20:00");
+    await t.stopBot();
+    const d = new Database(path.join(t.dataDir, "bot.db"));
+    try {
+      const current = game(-1);
+      current.date = original;
+      d.prepare("UPDATE sessions SET data = ? WHERE chat_id = -1").run(JSON.stringify(current));
+    } finally { d.close(); }
+    await t.startBot();
+    const config = settings();
+    const other = get(-2);
+    const originalRoster = JSON.stringify(game(-1).players);
+    const groupRoster = game(-1).messageId;
+    await t.botStarted(4);
+    t.ok(!t.buttons(t.find(/Бот записи/, dmOf(4))).includes("⚽ Игра") &&
+      t.buttons(t.roster()).includes("⚽ Игра") && !t.buttons(t.roster()).some(b => b.includes("Изменить")), "в группе виден вход, но не управляющие кнопки; обычный игрок в личке не видит админку");
+
+    await t.botStarted(1);
+    const panel = t.find(/Панель администратора/, dmOf(1));
+    await t.click(1, panel, "⚽ Игра", dm);
+    await t.click(1, panel, "📝 Описание игры", dm);
+    await t.say(1, "Вход со двора", dm);
+    t.ok(game(-1).gameDescription === "Вход со двора" &&
+      t.mock.messages.get(groupRoster).text.includes("Вход со двора"), "описание обновляет только эту карточку");
+
+    const shared = t.mock.messages.get(groupRoster);
+    await t.click(4, shared, "⚽ Игра");
+    t.ok(/Только для админ/.test(t.toast()) && !t.find(/^⚽ Управление игрой/), "игрок не может открыть управление из группы");
+    await t.click(1, shared, "⚽ Игра");
+    const control = t.find(/^⚽ Управление игрой/);
+    await t.click(4, control, "🕒 Изменить время");
+    t.ok(/заново/.test(t.toast()), "чужие кнопки управления в группе не работают");
+    await t.click(1, control, "🕒 Изменить время");
+    const prompt = t.find(/^Игра .*\nНапишите новое время/);
+    const reply = async (id, value) => {
+      const update = t.messageUpdate(id, value, false, -1);
+      update.message.link = { type: "reply", message: { mid: prompt.mid } };
+      await t.post(update);
+      await t.idle();
+    };
+    await t.say(1, "19:00");
+    await reply(4, "19:00");
+    await reply(1, "25:90");
+    t.ok(game(-1).date === original, "неподходящий ответ не сохраняет время");
+    await reply(1, "21:35");
+    t.ok(game(-1).date === toISO(nextDay(1), "21:35") &&
+      t.mock.messages.get(groupRoster).text.includes("21:35"), "время изменено в том же сообщении");
+    await t.click(1, panel, "📅 Изменить дату", dm);
+    t.ok(/заново/.test(t.toast()), "старое меню не редактирует уже перенесённую игру");
+    await t.click(1, panel, "‹ Главное меню", dm);
+    await t.click(1, panel, "⚽ Игра", dm);
+    await t.click(1, panel, "📅 Изменить дату", dm);
+    await t.say(1, label(nextDay(2)), dm);
+    const moved = toISO(nextDay(2), "21:35");
+    t.ok(game(-1).date === moved && game(-1).messageId === groupRoster &&
+      JSON.stringify(game(-1).players) === originalRoster && get(-2) === other && settings() === config, "перенос сохраняет состав, карточку, настройки и второй чат");
+    const move = t.query("SELECT original_date,moved_date FROM game_moves WHERE chat_id = -1")[0];
+    t.ok(move?.original_date === original && move?.moved_date === moved, "исходная публикация подавляется после двух переносов");
+
+    await t.click(1, panel, "‹ Главное меню", dm);
+    await t.click(1, panel, "⚽ Игра", dm);
+    await t.click(1, panel, "🚫 Отменить игру", dm);
+    const confirmation = t.find(/^Отменить только игру/, dmOf(1));
+    t.ok(confirmation && game(-1).date === moved, "отмена требует отдельного подтверждения");
+    await t.click(1, confirmation, "Да, отменить эту игру", dm);
+    t.ok(!get(-1) && get(-2) === other && settings() === config &&
+      t.query("SELECT game_date FROM game_cancellations WHERE chat_id = -1")[0]?.game_date === moved,
+      "отменён только выбранный перенесённый матч");
+    await t.click(1, confirmation, "Да, отменить эту игру", dm);
+    t.ok(/заново/.test(t.toast()), "повторное подтверждение ничего не меняет");
+  },
+};

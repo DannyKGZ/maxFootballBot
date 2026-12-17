@@ -1,6 +1,6 @@
 import { config } from "./config";
 import { GameSlot, getGameSlots, getGameTime, loadSchedule } from "./settingsStore";
-import { isGameCancelled } from "./gameCancellations";
+import { isGamePublicationSuppressed } from "./gameCancellations";
 
 /**
  * День игры считается от расписания публикации: игра — на следующий день после
@@ -98,7 +98,7 @@ export function nextPublicationDate(chatId: number, from: Date = new Date()): Da
 
 export function nextPlayableGameDate(chatId: number, from: Date = new Date()): Date {
   let game = computeNextGameDate(chatId, from);
-  while (isGameCancelled(chatId, game.toISOString())) game = computeNextGameDate(chatId, game);
+  while (isGamePublicationSuppressed(chatId, game.toISOString())) game = computeNextGameDate(chatId, game);
   return game;
 }
 
@@ -118,7 +118,7 @@ export function nextPlayablePublication(chatId: number, from: Date = new Date())
     const upcoming = slots.map((slot) => {
       let publication = nextWeekly(from, slot.pub, slot.pubTime);
       let game = gameAtPublication(chatId, publication, slot);
-      while (isGameCancelled(chatId, game.toISOString())) {
+      while (isGamePublicationSuppressed(chatId, game.toISOString())) {
         publication = nextWeekly(publication, slot.pub, slot.pubTime);
         game = gameAtPublication(chatId, publication, slot);
       }
@@ -128,7 +128,7 @@ export function nextPlayablePublication(chatId: number, from: Date = new Date())
   }
   for (let publication = nextPublicationDate(chatId, from); publication; publication = nextPublicationDate(chatId, publication)) {
     const game = gameAtPublication(chatId, publication);
-    if (!isGameCancelled(chatId, game.toISOString())) return { publication, game };
+    if (!isGamePublicationSuppressed(chatId, game.toISOString())) return { publication, game };
   }
   return null;
 }

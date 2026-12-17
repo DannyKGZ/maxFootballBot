@@ -3,7 +3,7 @@ const { dmOf, GROUP } = require("../harness");
 module.exports = {
   name: "Личка с ботом: приветствие и кнопки участника",
   async run(t) {
-    const USER_MENU = "➕ Записаться|➖ Убрать себя|📋 Статус|🏆 Рейтинг MVP|✏️ Изменить имя|💳 Реквизиты|ℹ️ Инструкция|📬 Контакты";
+    const USER_MENU = "➕ Записаться|📋 Статус|🏆 Рейтинг MVP|✏️ Изменить имя|💳 Реквизиты|ℹ️ Инструкция|📬 Контакты";
     await t.botStarted(4);
     const menu = t.find(/^👋 Бот записи/, dmOf(4));
     t.ok(!!menu && t.buttons(menu).join("|") === USER_MENU, "участник открыл бота — приветствие с кнопками", menu && t.buttons(menu));
@@ -13,13 +13,15 @@ module.exports = {
     await t.say(1, "/старт");
     await t.click(4, menu, "➕ Записаться", { dm: true });
     t.ok(t.toast() === "✅ Вы записаны" && t.lines(t.roster()).join("|") === "1. Влад", "«Записаться» из лички — запись в общем чате", t.lines(t.roster()));
-    await t.click(4, menu, "➕ Записаться", { dm: true });
-    t.ok(t.toast() === "Вы уже записаны" && t.lines(t.roster()).length === 1, "повторно не записывает");
+    t.ok(!t.buttons(menu).includes("➕ Записаться") && t.buttons(menu).includes("➖ Убрать себя"), "после записи кнопка меняется");
     t.ok(!t.find(/Хотите записать другого/, GROUP), "в общий чат лишних вопросов не уходит");
 
     await t.say(4, "+Друг Влада");
     await t.click(4, menu, "➖ Убрать себя", { dm: true });
-    t.ok(t.toast() === "➖ Убрано из записи: Влад" && t.lines(t.roster()).join("|") === "1. Друг Влада" && !t.find(/Кого убрать/, dmOf(4)), "«Убрать себя» — своя запись убрана сразу, без вопроса", t.lines(t.roster()));
+    const firstPick = t.find(/Кого убрать из записи/, dmOf(4));
+    t.ok(firstPick && t.buttons(firstPick).some(b => b === "➖ Влад"), "если записан сам и друг, сначала предлагает выбор");
+    await t.click(4, firstPick, "➖ Влад", { dm: true });
+    t.ok(t.lines(t.roster()).join("|") === "1. Друг Влада", "после выбора снимается только Влад");
     t.ok(!!t.find(/^➖ Влад \(@<a href="max:\/\/user\/4">Влад<\/a>\) ушёл из записи$/, GROUP), "в чате — кто ушёл");
     await t.say(4, "+Брат Влада");
     await t.click(4, menu, "➖ Убрать себя", { dm: true });
@@ -30,7 +32,7 @@ module.exports = {
 
     await t.click(4, menu, "📋 Статус", { dm: true });
     const st = t.find(/^📋 (Игра |Записи нет)/, dmOf(4));
-    t.ok(st && st.text.includes("Основа 1/") && t.buttons(st).join("|") === USER_MENU, "«Статус» — в личку, с кнопками меню");
+    t.ok(st && st.text.includes("Основа 1/") && t.buttons(st).join("|") === USER_MENU.replace("➕ Записаться", "➖ Убрать себя"), "«Статус» — в личку, с кнопками меню");
     await t.click(4, menu, "🏆 Рейтинг MVP", { dm: true });
     t.ok(!!t.find(/Рейтинг MVP/, dmOf(4)), "«Рейтинг MVP» — в личку");
     await t.click(4, menu, "ℹ️ Инструкция", { dm: true });

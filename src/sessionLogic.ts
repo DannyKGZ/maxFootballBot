@@ -131,7 +131,7 @@ function rosterMessage(session: FootballSession) {
   const closed = !isSignupOpen(session);
   return {
     text: closed ? `${buildRosterText(session)}\n\n🔒 Запись закрыта — игра началась.` : buildRosterText(session),
-    attachments: closed ? [] : [rosterKeyboard()],
+    attachments: closed ? [] : [rosterKeyboard(session)],
   };
 }
 
@@ -222,6 +222,18 @@ async function pushRosterUpdate(session: FootballSession): Promise<void> {
   setSession(session);
 }
 
+/** Refreshes the same public roster after a one-off admin edit. */
+export async function refreshEditedRoster(session: FootballSession): Promise<boolean> {
+  if (getSession(session.chatId) !== session) return false;
+  try {
+    await pushRosterUpdate(session);
+    return true;
+  } catch (error) {
+    console.warn("[sessionLogic] не удалось обновить карточку игры:", error);
+    return false;
+  }
+}
+
 /**
  * Публикует новую запись (по расписанию или админом). Текущая запись, если
  * есть, закрывается («открыта новая») и уходит в архив — по ней
@@ -276,9 +288,9 @@ async function closeAndArchive(session: FootballSession, newOpened: boolean): Pr
 const adminsCache = new Map<number, { ids: Set<number>; at: number }>();
 const ADMINS_TTL_MS = 60_000;
 
-export async function isChatAdmin(chatId: number, userId: number): Promise<boolean> {
+export async function isChatAdmin(chatId: number, userId: number, fresh = false): Promise<boolean> {
   const hit = adminsCache.get(chatId);
-  if (hit && Date.now() - hit.at < ADMINS_TTL_MS) return hit.ids.has(userId);
+  if (!fresh && hit && Date.now() - hit.at < ADMINS_TTL_MS) return hit.ids.has(userId);
   try {
     const res = await api.getChatAdmins(chatId);
     const ids = new Set(res.members.map((m) => m.user_id));
@@ -396,7 +408,7 @@ function playerFromProfile(sender: MaxUser): NewPlayer {
 
 export type SignupCommand =
   | { kind: "join"; names: string[] }
-  | { kind: "leave"; name?: string; confirmed?: boolean };
+  | { kind: "leave"; name?: string; confirmed?: boolean; chooseMultiple?: boolean };
 
 export type SignupOutcome =
   | { kind: "no_session" | "not_found" | "already" | "joined" | "replayed" }
@@ -431,6 +443,9 @@ export async function applySignup(chatId: number, actor: MaxUser, command: Signu
   const own = session.players.filter(p => p.userId === userId);
   if (!command.confirmed && !own.length) return { kind: "not_found" };
   if (!isSignupOpen(session)) return { kind: "closed", text: signupClosedText(session) };
+  if (command.chooseMultiple && !command.name && !command.confirmed && own.length > 1) {
+    return { kind: "choose", names: own.map(p => p.displayName) };
+  }
   const names = command.name ? own.filter(p => p.displayName.toLowerCase() === command.name?.toLowerCase()) : [];
   // Устаревший выбор не должен снимать другую запись того же пользователя.
   const target = command.confirmed

@@ -4,7 +4,7 @@ import { closeSignupIfStarted, publishNewSession } from "./sessionLogic";
 import { runNotifications } from "./notifications";
 import { getChatOptions, getGameSlots, loadSchedule } from "./settingsStore";
 import { gameAtPublication, slotCrons } from "./gameDays";
-import { isGameCancelled } from "./gameCancellations";
+import { isGameCancelled, isGamePublicationSuppressed } from "./gameCancellations";
 import { rolloverIfDue } from "./seasonLogic";
 import { getAllArchivedSessions, getAllSessions, getAllVoteSessions, getSession, getSessionForGame, setArchivedSession, setSession, syncMatchHistory } from "./store";
 import { pruneMatchHistory } from "./matchHistory";
@@ -34,10 +34,11 @@ export function applySchedule(chatId: number, expression: string | string[]): vo
         async () => {
           try {
             const game = gameAtPublication(chatId, new Date(), slots?.[index]);
-            if (isGameCancelled(chatId, game.toISOString())) {
-              console.log(`[scheduler] пропускаю отменённую игру ${game.toISOString()} в чате ${chatId}`);
+            if (isGamePublicationSuppressed(chatId, game.toISOString())) {
+              console.log(`[scheduler] пропускаю ${isGameCancelled(chatId, game.toISOString()) ? "отменённую" : "перенесённую"} игру ${game.toISOString()} в чате ${chatId}`);
               return;
             }
+            if (getSession(chatId)?.date === game.toISOString()) return;
             console.log(`[scheduler] публикую новую запись в чат ${chatId}`);
             await publishNewSession(chatId, game);
           } catch (err) {

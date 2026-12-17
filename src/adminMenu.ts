@@ -1,6 +1,7 @@
+import { gameEditRows } from "./gameEdit";
 import { callbackButton, userMenuRows } from "./keyboard";
 import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
-import { AdminPage, ButtonAction } from "./types";
+import { AdminPage, ButtonAction, FootballSession } from "./types";
 
 export const adminPageTitle: Record<AdminPage, string> = {
   home: "Главное",
@@ -9,6 +10,7 @@ export const adminPageTitle: Record<AdminPage, string> = {
   payments: "💳 Оплата · Реквизиты и чеки",
   player: "👤 Мои действия",
   help: "ℹ️ Помощь",
+  game: "⚽ Игра",
   mvp_reset: "🧹 Сброс рейтинга MVP",
 };
 
@@ -17,7 +19,7 @@ export function isAdminPage(page: unknown): page is AdminPage {
 }
 
 /** Кнопки только описывают экран. Настройки читаются выше, а меняются существующими командами. */
-export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: KeyboardButton[][], receipts: boolean): InlineKeyboardAttachment {
+export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: KeyboardButton[][], receipts: boolean, game?: FootballSession): InlineKeyboardAttachment {
   const btn = (label: string, action: ButtonAction) => callbackButton(label, { ...action, panelChat: group });
   const nav = (label: string, target: AdminPage) => btn(label, { a: "adm_menu", p: target, panelChat: group });
   const home = [nav("‹ Главное меню", "home")];
@@ -26,6 +28,7 @@ export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: Ke
       ...switchRows,
       [btn("🔄 Новая запись", { a: "admin_restart" }), btn("⏹ Закрыть запись", { a: "adm_close" })],
       [btn("✏️ Список игроков", { a: "adm_edit" }), btn("⚽ Дележка", { a: "adm_draft" })],
+      ...(game ? [[nav("⚽ Игра", "game")]] : []),
       [nav("🏆 MVP", "mvp"), nav("⚙️ Управление", "manage")],
       [nav("💳 Оплата", "payments"), nav("👤 Мои действия", "player")],
       [nav("ℹ️ Помощь", "help")],
@@ -44,7 +47,8 @@ export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: Ke
       [btn("💳 Реквизиты", { a: "payment_details" })],
       ...(receipts ? [[btn("💰 Должники и чеки", { a: "adm_debtors" })]] : []), home,
     ],
-    player: [...userMenuRows(group), home],
+    player: [...userMenuRows(group, game ? "admin-game" : undefined), ...(game ? [[nav("⚽ Изменить игру", "game")]] : []), home],
+    game: [...(game ? gameEditRows(game) : []), home],
     help: [[btn("ℹ️ Инструкция", { a: "help" }), btn("📬 Контакты", { a: "contacts" })], home],
     mvp_reset: [
       [btn("🧹 Сброс сезона MVP", { a: "adm_mvp_reset", s: "season" })],
