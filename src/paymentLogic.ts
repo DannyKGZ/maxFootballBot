@@ -1,6 +1,6 @@
 import * as api from "./maxApi";
 import { NOT_ADMIN } from "./format";
-import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, paymentMonthLabel, paymentLedgerEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow } from "./paymentLedger";
+import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, paymentMonthLabel, paymentLedgerEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow, recentPaymentEvents, undoPaymentMark, PaymentRow } from "./paymentLedger";
 import { isGameCancelled } from "./gameCancellations";
 import { hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAttendance";
 import { applyMaxPlayers, isChatAdmin } from "./sessionLogic";
@@ -160,9 +160,15 @@ export async function remindersCommand(groupChatId: number, userId: number, arg?
 export const DEBTORS_RE = /^\/(должники|debtors)(?:\s+([\s\S]+))?$/i;
 export const PAID_RE = /^\/(оплатил|paid)(?:\s+([\s\S]+))?$/i;
 
-// Последний показанный админу список /должники — чтобы номера в /оплатил совпадали с ним.
-const lastShown = new Map<string, { rows: number[]; arg?: string }>();
-const shownKey = (chatId: number, userId: number) => `${chatId}:${userId}`;
+export const PAYMENT_HISTORY_RE = /^\/(историяоплат|paymenthistory)$/i;
+export const PAYMENT_UNDO_RE = /^\/(отменаоплаты|paymentundo)(?:\s+([\s\S]+))?$/i;
+
+type DisplayedPayment = Pick<PaymentRow, "id" | "payer_id" | "game_date" | "status" | "due" | "paid" | "updated_at">;
+const SHOWN_TTL_MS = 10 * 60_000;
+// Один показанный список на администратора и чат; номера из лички не применяются в группе.
+const lastShown = new Map<string, { rows: DisplayedPayment[]; at: number; replyChatId: number }>();
+const shownKey = (chatId: number, userId: number) => chatId + ":" + userId;
+const freshListRequired = "Сначала запросите свежий список /должники здесь, затем укажите номер из него.";
 
 function debtorsForDisplay(chatId: number, period: NonNullable<ReturnType<typeof parseMonth>>, includeHistory: boolean) {
   const rows = debtors(chatId, period);
@@ -172,7 +178,7 @@ function debtorsForDisplay(chatId: number, period: NonNullable<ReturnType<typeof
   return rows.filter((row) => new Date(row.game_date) < nextMonth);
 }
 
-export async function debtorsCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
+export async function debtorsCommand(groupChatId: number, userId: number, arg?: string, replyChatId = groupChatId): Promise<string> {
   const key = shownKey(groupChatId, userId);
   lastShown.delete(key);
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
@@ -181,7 +187,10 @@ export async function debtorsCommand(groupChatId: number, userId: number, arg?: 
   const period = includeHistory ? "all" : parseMonth(arg);
   if (period === null) return "Не понял месяц. Примеры: /должники, /должники 9, /должники сентябрь, /должники все.";
   const rows = debtorsForDisplay(groupChatId, period, includeHistory);
-  lastShown.set(key, { rows: rows.map((r) => r.id), arg });
+  const now = Date.now();
+  for (const [k, snapshot] of lastShown) if (now - snapshot.at >= SHOWN_TTL_MS) lastShown.delete(k);
+  lastShown.set(key, { rows: rows.map(({ id, payer_id, game_date, status, due, paid, updated_at }) =>
+    ({ id, payer_id, game_date, status, due, paid, updated_at })), at: now, replyChatId });
   const title = period === "all" ? (includeHistory ? "по месяцам" : "все месяцы") : period.label;
   if (!rows.length) return "💰 Должников нет (" + title + ") 👍";
   const sum = rows.reduce((n, r) => n + r.due - r.paid, 0);
@@ -203,31 +212,67 @@ export async function debtorsCommand(groupChatId: number, userId: number, arg?: 
   ].join("\n");
 }
 
-export async function paidCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
+export async function paidCommand(groupChatId: number, userId: number, arg?: string, replyChatId = groupChatId): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
   if (!paymentLedgerEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
-  const nums = (arg ?? "").split(/[\s,]+/).filter(Boolean).map(Number);
-  if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1)) return "Укажите номер из /должники, например: /оплатил 5 (можно несколько: /оплатил 2 5)";
-  const shown = lastShown.get(shownKey(groupChatId, userId));
-  const ids = shown?.rows ?? debtorsForDisplay(groupChatId, "all", true).map((r) => r.id);
-  const done: string[] = [];
-  const games = new Set<string>();
-  for (const n of nums) {
-    const row = ids[n - 1] !== undefined ? getRow(ids[n - 1]) : undefined;
-    if (!row || row.chat_id !== groupChatId) return `Нет номера ${n} в списке — посмотрите /должники.`;
-    if (isGameCancelled(groupChatId, row.game_date)) return `Игра для оплаты №${n} отменена. Обновите /должники.`;
-    if (!canCollectPayment(groupChatId, row.game_date)) return `Для игры по оплате №${n} пока не набрался состав. Обновите /должники.`;
-    if (row.status === "paid" || row.status === "manual") {
-      done.push(`${row.payer_name} — уже отмечен`);
-      continue;
-    }
-    updateRow(row.id, { status: "manual", paid: row.due, note: "отметил админ" });
-    games.add(row.game_date);
-    done.push(`${row.payer_name} (${row.payer_profile}) — ${row.due} ₽ за ${shortDate(row.game_date)}`);
+  const values = (arg ?? "").split(/[\s,]+/).filter(Boolean);
+  if (!values.length || values.some((s) => !/^\d+$/.test(s) || !Number.isSafeInteger(Number(s)) || Number(s) < 1)) {
+    return "Укажите номер из /должники, например: /оплатил 5 (можно несколько: /оплатил 2 5)";
   }
-  for (const g of games) await refreshLedgerMessage(groupChatId, g);
-  return `✅ Отмечено как оплачено:\n${done.join("\n")}
-Номера в /должники сдвинулись.`;
+  const key = shownKey(groupChatId, userId);
+  const shown = lastShown.get(key);
+  if (!shown || shown.replyChatId !== replyChatId || Date.now() - shown.at >= SHOWN_TTL_MS) return freshListRequired;
+  const nums = [...new Set(values.map(Number))];
+  const result = db().transaction(() => {
+    const rows: PaymentRow[] = [];
+    for (const n of nums) {
+      const expected = shown.rows[n - 1];
+      const row = expected && getRow(expected.id);
+      if (!row || row.chat_id !== groupChatId) return { error: "Нет номера " + n + " в списке. Обновите /должники." } as const;
+      if (isGameCancelled(groupChatId, row.game_date)) return { error: "Игра для оплаты №" + n + " отменена. Обновите /должники." } as const;
+      if (!canCollectPayment(groupChatId, row.game_date)) return { error: "Для игры по оплате №" + n + " пока не набрался состав. Обновите /должники." } as const;
+      if (row.status !== expected.status || row.updated_at !== expected.updated_at || row.due !== expected.due ||
+          row.paid !== expected.paid || row.payer_id !== expected.payer_id || row.game_date !== expected.game_date ||
+          (row.status !== "unpaid" && row.status !== "review")) return { error: "Запись №" + n + " изменилась. Обновите /должники." } as const;
+      rows.push(row);
+    }
+    const done = rows.map((row) => {
+      const id = updateRow(groupChatId, row.id, { status: "manual", paid: row.due, note: "отметил админ" },
+        { actorId: userId, kind: "manual" });
+      return row.payer_name + " (" + row.payer_profile + ") — " + row.due + " ₽ за " + shortDate(row.game_date) + " · #" + id;
+    });
+    return { done, games: [...new Set(rows.map((row) => row.game_date))] } as const;
+  }).immediate();
+  if ("error" in result && result.error) return result.error;
+  if (!("done" in result) || !result.done || !result.games) return freshListRequired;
+  lastShown.delete(key);
+  for (const game of result.games) await refreshLedgerMessage(groupChatId, game);
+  return "✅ Отмечено как оплачено:\n" + result.done.join("\n") +
+    "\nПеред следующей отметкой обновите /должники. Отмена в личке: /отменаоплаты <номер отметки после #>.";
+}
+
+export async function paymentHistoryCommand(groupChatId: number, userId: number): Promise<string> {
+  if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
+  const rows = recentPaymentEvents(groupChatId);
+  if (!rows.length) return "В новом журнале оплат для этого чата пока нет событий.";
+  const labels = { manual: "отметка админа", receipt: "чек", undo: "отмена отметки" };
+  const statuses = { unpaid: "не оплачено", paid: "оплачено", review: "на проверке", manual: "оплачено вручную" };
+  return ["💳 Последние изменения оплаты:", ...rows.map((event) =>
+    "#" + event.id + " · " + event.payer_name + " · игра " + shortDate(event.game_date) + " · " +
+    labels[event.kind] + " · " + statuses[event.after_status] + " · " + event.after_paid + " ₽" +
+    " · " + new Date(event.at).toLocaleString("ru-RU") + (event.kind === "receipt" ? "" : " · админ " + event.actor_id))].join("\n");
+}
+
+export async function paymentUndoCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
+  if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
+  const match = /^#?(\d+)$/.exec(arg?.trim() ?? "");
+  const id = Number(match?.[1]);
+  if (!Number.isSafeInteger(id) || id < 1) return "Укажите номер отметки из /историяоплат, например /отменаоплаты 12.";
+  const row = undoPaymentMark(groupChatId, userId, id);
+  if (!row) return "Не могу отменить эту отметку: её нет в выбранном чате, она уже отменена или запись изменилась. Проверьте /историяоплат.";
+  lastShown.delete(shownKey(groupChatId, userId));
+  await refreshLedgerMessage(groupChatId, row.game_date);
+  return "✅ Отметка #" + id + " отменена: " + row.payer_name + " · игра " + shortDate(row.game_date) + ".";
 }
 
 /**
@@ -235,12 +280,12 @@ export async function paidCommand(groupChatId: number, userId: number, arg?: str
  * файлы чеков на ручной проверке (с номером из списка — для /оплатил).
  */
 export async function sendDebtorsWithReceipts(groupChatId: number, dmChatId: number, userId: number, arg?: string): Promise<void> {
-  await api.sendMessageToChat(dmChatId, { text: await debtorsCommand(groupChatId, userId, arg) });
+  await api.sendMessageToChat(dmChatId, { text: await debtorsCommand(groupChatId, userId, arg, dmChatId) });
   const shown = lastShown.get(shownKey(groupChatId, userId));
   if (!shown || !(await isChatAdmin(groupChatId, userId))) return;
-  for (const [i, id] of shown.rows.entries()) {
-    const row = getRow(id);
-    if (!row?.file_token) continue;
+  for (const [i, displayed] of shown.rows.entries()) {
+    const row = getRow(displayed.id);
+    if (row?.chat_id !== groupChatId || !row.file_token || row.status !== "review") continue;
     await api.sendMessageToChat(dmChatId, { text: `🧾 ${i + 1}. ${row.payer_name} — чек (${row.note ?? "на проверке"}):` });
     await api
       .sendMessageToChat(dmChatId, { attachments: [{ type: row.file_type ?? "file", payload: { token: row.file_token } } as never] })

@@ -34,6 +34,7 @@ export interface PaymentRow {
   note: string | null;
   file_type: string | null; // чек на ручной проверке (вложение MAX)
   file_token: string | null;
+  updated_at: number | null;
 }
 
 export const receiptsEnabled = (chatId: number, gameDate?: string) => Boolean(receiptDestination(chatId, gameDate));
@@ -85,13 +86,52 @@ export function ensureLedger(session: FootballSession): PaymentRow[] {
   return ledgerRows(session.chatId, session.date);
 }
 
-export function updateRow(id: number, patch: Partial<Pick<PaymentRow, "status" | "paid" | "note" | "file_type" | "file_token">>): void {
-  const row = getRow(id);
-  if (!row) return;
-  const next = { ...row, ...patch };
-  db()
-    .prepare("UPDATE payments SET status = ?, paid = ?, note = ?, file_type = ?, file_token = ?, updated_at = ? WHERE id = ?")
-    .run(next.status, next.paid, next.note, next.file_type ?? null, next.file_token ?? null, Date.now(), id);
+type PaymentChange = Partial<Pick<PaymentRow, "status" | "paid" | "note" | "file_type" | "file_token">>;
+type PaymentEventKind = "manual" | "receipt" | "undo";
+
+export function updateRow(
+  chatId: number, id: number, patch: PaymentChange,
+  event: { actorId: number; kind: PaymentEventKind; undoOf?: number },
+): number {
+  const d = db();
+  return d.transaction(() => {
+    const row = getRow(id);
+    if (!row || row.chat_id !== chatId) throw new Error("Payment row is outside the selected chat");
+    const next = { ...row, ...patch };
+    const at = Date.now();
+    d.prepare("UPDATE payments SET status = ?, paid = ?, note = ?, file_type = ?, file_token = ?, updated_at = ? WHERE chat_id = ? AND id = ?")
+      .run(next.status, next.paid, next.note, next.file_type, next.file_token, at, chatId, id);
+    const result = d.prepare("INSERT INTO payment_events (chat_id, payment_id, actor_id, kind, before_status, before_paid, before_note, after_status, after_paid, at, undo_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(chatId, id, event.actorId, event.kind, row.status, row.paid, event.kind === "manual" ? row.note : null,
+        next.status, next.paid, at, event.undoOf ?? null);
+    return Number(result.lastInsertRowid);
+  })();
+}
+
+interface PaymentEvent {
+  id: number; payment_id: number; actor_id: number; kind: PaymentEventKind; before_status: PayStatus; before_paid: number;
+  before_note: string | null; after_status: PayStatus; after_paid: number; at: number;
+}
+
+export function recentPaymentEvents(chatId: number) {
+  return db().prepare("SELECT e.id, e.actor_id, e.kind, e.at, e.after_status, e.after_paid, p.game_date, p.payer_name FROM payment_events e JOIN payments p ON p.id = e.payment_id AND p.chat_id = e.chat_id WHERE e.chat_id = ? ORDER BY e.id DESC LIMIT 10")
+    .all(chatId) as Array<Pick<PaymentEvent, "id" | "actor_id" | "kind" | "at" | "after_status" | "after_paid"> & Pick<PaymentRow, "game_date" | "payer_name">>;
+}
+
+export function undoPaymentMark(chatId: number, actorId: number, eventId: number): PaymentRow | undefined {
+  const d = db();
+  return d.transaction(() => {
+    const event = d.prepare("SELECT * FROM payment_events WHERE chat_id = ? AND id = ? AND kind = 'manual'").get(chatId, eventId) as PaymentEvent | undefined;
+    if (!event || !["unpaid", "review"].includes(event.before_status)) return;
+    const row = getRow(event.payment_id);
+    if (!row || row.chat_id !== chatId || row.status !== "manual" || row.paid !== event.after_paid ||
+        row.updated_at !== event.at || !canCollectPayment(chatId, row.game_date)) return;
+    const latest = d.prepare("SELECT id FROM payment_events WHERE chat_id = ? AND payment_id = ? ORDER BY id DESC LIMIT 1").get(chatId, row.id) as { id: number } | undefined;
+    if (latest?.id !== event.id) return;
+    updateRow(chatId, row.id, { status: event.before_status, paid: event.before_paid, note: event.before_note },
+      { actorId, kind: "undo", undoOf: eventId });
+    return row;
+  }).immediate();
 }
 
 /** Строка участника в списке оплаты. Упоминаем только тех, от кого ещё ничего нет. */

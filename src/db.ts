@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS payments (
   note TEXT, updated_at INTEGER,
   UNIQUE (chat_id, game_date, payer_id)
 );
+CREATE TABLE IF NOT EXISTS payment_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, payment_id INTEGER NOT NULL,
+  actor_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('manual', 'receipt', 'undo')),
+  before_status TEXT NOT NULL, before_paid INTEGER NOT NULL, before_note TEXT,
+  after_status TEXT NOT NULL, after_paid INTEGER NOT NULL, at INTEGER NOT NULL,
+  undo_of INTEGER UNIQUE
+);
+CREATE INDEX IF NOT EXISTS payment_events_chat ON payment_events (chat_id, id);
+CREATE INDEX IF NOT EXISTS payment_events_payment ON payment_events (chat_id, payment_id, id);
 CREATE TABLE IF NOT EXISTS receipts (hash TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, payer_id INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS game_payment_destinations (
   chat_id INTEGER NOT NULL, game_date TEXT NOT NULL, destination TEXT NOT NULL,

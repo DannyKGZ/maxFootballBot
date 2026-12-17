@@ -204,9 +204,9 @@ export async function handleReceipt(chatId: number, user: MaxUser, attachments: 
     if (check.hash && !db().prepare("INSERT OR IGNORE INTO receipts (hash, chat_id, payer_id, at) VALUES (?, ?, ?, ?)")
       .run(check.hash, row.chat_id, user.user_id, Date.now()).changes) note = "этот чек уже присылали";
     if (note === null) {
-      updateRow(row.id, { status: "paid", paid: row.due, note: null });
+      updateRow(row.chat_id, row.id, { status: "paid", paid: row.due, note: null }, { actorId: user.user_id, kind: "receipt" });
     } else {
-      updateRow(row.id, { status: "review", note, file_type: file?.type ?? null, file_token: file?.payload?.token ?? null });
+      updateRow(row.chat_id, row.id, { status: "review", note, file_type: file?.type ?? null, file_token: file?.payload?.token ?? null }, { actorId: user.user_id, kind: "receipt" });
     }
     return note;
   })();

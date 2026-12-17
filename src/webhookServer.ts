@@ -22,6 +22,8 @@ import {
   LIMIT_RE,
   MIN_PLAYERS_RE,
   PAID_RE,
+  PAYMENT_HISTORY_RE,
+  PAYMENT_UNDO_RE,
   PAYMENT_RE,
   PAYMENT_DESTINATION_RE,
   PAYMENT_LIST_RE,
@@ -31,6 +33,8 @@ import {
   limitCommand,
   minPlayersText,
   paidCommand,
+  paymentHistoryCommand,
+  paymentUndoCommand,
   paymentListCommand,
   paymentCommand,
   paymentDestinationCommand,
@@ -107,7 +111,9 @@ const TEXT_COMMANDS: TextCommand[] = [
   { re: roles.MANISKA_RE, run: (c, m) => roles.roleCommand(c.group, c.reply, c.user, "maniska", m[2]) },
   { re: DEBTORS_RE, where: "group", run: (c, m) => debtorsCommand(c.group, c.userId, m[2]) },
   { re: DEBTORS_RE, where: "dm", run: (c, m) => sendDebtorsWithReceipts(c.group, c.reply, c.userId, m[2]) },
-  { re: PAID_RE, run: (c, m) => paidCommand(c.group, c.userId, m[2]) },
+  { re: PAID_RE, run: (c, m) => paidCommand(c.group, c.userId, m[2], c.reply) },
+  { re: PAYMENT_HISTORY_RE, where: "dm", run: (c) => paymentHistoryCommand(c.group, c.userId) },
+  { re: PAYMENT_UNDO_RE, where: "dm", run: (c, m) => paymentUndoCommand(c.group, c.userId, m[2]) },
   { re: REMINDERS_RE, run: (c, m) => remindersCommand(c.group, c.userId, m[2]) },
   { re: LIMIT_RE, run: (c, m) => limitCommand(c.group, c.userId, m[2]) },
   { re: MIN_PLAYERS_RE, run: async (c) => minPlayersText(c.group) },
@@ -231,7 +237,7 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
 // Все команды бота — для подсказки, если команду написали с ошибкой.
 const KNOWN_COMMANDS = [
   "статус", "голос", "имя", "mvp", "мвп", "history", "история", "help", "инструкция", "помощь", "составы", "контакты",
-  "старт", "закрыть", "отменаигры", "описание", "расписание", "игры", "оплата", "реквизиты", "лимит", "напоминания", "должники", "оплатил", "легенда", "манишканосец", "манишки", "голосование", "итоги", "объединить",
+  "старт", "закрыть", "отменаигры", "описание", "расписание", "игры", "оплата", "реквизиты", "лимит", "напоминания", "должники", "оплатил", "историяоплат", "отменаоплаты", "легенда", "манишканосец", "манишки", "голосование", "итоги", "объединить",
   "удалить", "переименовать", "заменить", "поменять", "дележка", "всем", "мвпСезонныйСброс", "мвпОбщийСброс",
 ];
 
