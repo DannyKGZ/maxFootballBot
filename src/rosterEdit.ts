@@ -4,6 +4,7 @@ import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
 import { adminRemoveAt, adminRenameAt, adminSwap, ensurePlayerIds, findPlayerIndex, isChatAdmin, playerKey } from "./sessionLogic";
 import { getSession } from "./store";
 import { dmTarget } from "./dmTarget";
+import { callbackButton } from "./keyboard";
 import { ButtonAction, FootballSession } from "./types";
 
 /**
@@ -68,23 +69,23 @@ export async function swapCommand(groupChatId: number, userId: number, a: string
 
 // ---- Редактор в личке ----
 
-const btn = (text: string, action: ButtonAction): KeyboardButton => ({ type: "callback", text, payload: JSON.stringify(action) });
+const btn = (group: number, text: string, action: ButtonAction): KeyboardButton => callbackButton(text, { ...action, panelChat: group });
 const kb = (rows: KeyboardButton[][]): InlineKeyboardAttachment => ({ type: "inline_keyboard", payload: { buttons: rows } });
 
 // Админ, который сейчас вводит новое имя: ключ `${dmChatId}:${userId}` → ключ игрока.
 const awaitingRename = new Map<string, { k: string; messageId: string; group: number }>();
 
-function listView(session: FootballSession | undefined) {
+function listView(group: number, session: FootballSession | undefined) {
   if (session) ensurePlayerIds(session);
   if (!session || session.players.length === 0) {
-    return { text: "✏️ В записи пока никого нет.", attachments: [kb([[btn("Закрыть", { a: "ed_close" })]])] };
+    return { text: "✏️ В записи пока никого нет.", attachments: [kb([[btn(group, "Закрыть", { a: "ed_close" })]])] };
   }
   return {
     text: "✏️ Список игроков — выберите, кого изменить:",
     attachments: [
       kb([
-        ...session.players.map((p, i) => [btn(label(session, i), { a: "ed_pick", k: playerKey(p) })]),
-        [btn("Закрыть", { a: "ed_close" })],
+        ...session.players.map((p, i) => [btn(group, label(session, i), { a: "ed_pick", k: playerKey(p) })]),
+        [btn(group, "Закрыть", { a: "ed_close" })],
       ]),
     ],
   };
@@ -96,7 +97,7 @@ export function isRosterEditAction(action: ButtonAction): boolean {
 
 /** Кнопка «✏️ Список игроков» в панели — новое сообщение-редактор в личке. */
 export async function openEditor(dmChatId: number, group: number): Promise<void> {
-  await api.sendMessageToChat(dmChatId, listView(getSession(group)));
+  await api.sendMessageToChat(dmChatId, listView(group, getSession(group)));
 }
 
 /** Нажатия в редакторе. Возвращает текст всплывающего уведомления. */
@@ -116,7 +117,7 @@ export async function handleEditAction(
   switch (action.a) {
     case "ed_list":
       awaitingRename.delete(`${dmChatId}:${userId}`);
-      await show(listView(session));
+      await show(listView(group, session));
       return "Ок";
     case "ed_close":
       awaitingRename.delete(`${dmChatId}:${userId}`);
@@ -124,37 +125,37 @@ export async function handleEditAction(
       return "Закрыто";
     case "ed_pick":
       if (index === -1) {
-        await show(listView(session));
+        await show(listView(group, session));
         return "Этого игрока уже нет в списке";
       }
       await show({
         text: `✏️ ${label(session!, index)}`,
         attachments: [
           kb([
-            [btn("❌ Удалить", { a: "ed_del", k: action.k }), btn("✏️ Переименовать", { a: "ed_ren", k: action.k })],
-            [btn("↩️ Назад к списку", { a: "ed_list" })],
+            [btn(group, "❌ Удалить", { a: "ed_del", k: action.k }), btn(group, "✏️ Переименовать", { a: "ed_ren", k: action.k })],
+            [btn(group, "↩️ Назад к списку", { a: "ed_list" })],
           ]),
         ],
       });
       return "Ок";
     case "ed_del": {
       if (index === -1) {
-        await show(listView(session));
+        await show(listView(group, session));
         return "Этого игрока уже нет в списке";
       }
       const name = await adminRemoveAt(session!, index);
-      await show(listView(session));
+      await show(listView(group, session));
       return `Удалён: ${name}`;
     }
     case "ed_ren":
       if (index === -1) {
-        await show(listView(session));
+        await show(listView(group, session));
         return "Этого игрока уже нет в списке";
       }
       awaitingRename.set(`${dmChatId}:${userId}`, { k: action.k, messageId, group });
       await show({
         text: `✏️ Напишите новое имя для «${session!.players[index].displayName}» следующим сообщением.`,
-        attachments: [kb([[btn("Отмена", { a: "ed_list" })]])],
+        attachments: [kb([[btn(group, "Отмена", { a: "ed_list" })]])],
       });
       return "Жду новое имя";
     default:
@@ -167,6 +168,10 @@ export async function handleAwaitedRename(dmChatId: number, userId: number, text
   const state = awaitingRename.get(`${dmChatId}:${userId}`);
   if (!state || text.startsWith("/")) return false;
   awaitingRename.delete(`${dmChatId}:${userId}`);
+  if (state.group !== await dmTarget(userId) || !(await isChatAdmin(state.group, userId))) {
+    await api.sendMessageToChat(dmChatId, { text: "Редактор больше не активен для выбранного чата. Откройте список заново." });
+    return true;
+  }
   const session = getSession(state.group);
   const index = session ? session.players.findIndex((p) => playerKey(p) === state.k) : -1;
   if (index === -1) {
@@ -175,7 +180,7 @@ export async function handleAwaitedRename(dmChatId: number, userId: number, text
   }
   const old = session!.players[index].displayName;
   const error = await adminRenameAt(session!, index, text);
-  await api.editMessage(dmChatId, state.messageId, listView(session)).catch(() => undefined);
+  await api.editMessage(dmChatId, state.messageId, listView(state.group, session)).catch(() => undefined);
   await api.sendMessageToChat(dmChatId, { text: error ?? `✅ ${old} → ${text.trim()}` });
   return true;
 }

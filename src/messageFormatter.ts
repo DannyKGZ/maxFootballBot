@@ -224,7 +224,7 @@ export function buildMvpRatingText(rating: MvpEntry[], seasonStart: Date | null 
     `Сезон «${seasonLabel(s)}» (${since}):`,
     ...table(season),
     "",
-    `Год ${s.gameYear} (с 01.12.${s.gameYear - 1}), лучший — легенда года:`,
+    `Год ${s.gameYear} (с 01.12.${s.gameYear - 1}):`,
     ...table(year),
     "",
     "За всё время:",

@@ -6,7 +6,7 @@ module.exports = {
     await t.botStarted(1);
     const panel = t.find(/Панель администратора/, dmOf(1));
     t.ok(!!panel, "bot_started → панель в личке админа");
-    t.ok(t.buttons(panel).join("|") === "➕ Записаться|➖ Убрать себя|📋 Статус|🏆 Рейтинг MVP|✏️ Изменить имя|💳 Реквизиты|🔄 Новая запись|⏹ Закрыть запись|✏️ Список игроков|⚽ Дележка|🗳 Начать голосование|🏁 Итоги голосования|🗓 Расписание|🔗 Объединить в рейтинге|🏆 Легенда|👕 МанишкаНосец|⚙️ Настройки|🧹 Сброс сезона MVP|🗑 Сброс всего MVP|ℹ️ Инструкция|📬 Контакты", "в панели все админ-кнопки", t.buttons(panel));
+    t.ok(t.buttons(panel).join("|") === "🔄 Новая запись|⏹ Закрыть запись|✏️ Список игроков|⚽ Дележка|🏆 MVP|⚙️ Управление|💳 Оплата|👤 Мои действия|ℹ️ Помощь", "главный экран компактный", t.buttons(panel));
     await t.say(4, "привет", { dm: true });
     const userDm = t.find(/./, dmOf(4));
     t.ok(userDm.text.startsWith("👋 Бот записи") && t.buttons(userDm).join("|") === "➕ Записаться|➖ Убрать себя|📋 Статус|🏆 Рейтинг MVP|✏️ Изменить имя|💳 Реквизиты|ℹ️ Инструкция|📬 Контакты", "не-админу в личке — приветствие и кнопки участника, без админских", t.buttons(userDm));
@@ -21,6 +21,11 @@ module.exports = {
     await t.click(1, confirm, "Нет", { dm: true });
     t.ok(t.toast() === "Отменено" && !t.find(/Начать новую\?/, dmOf(1)), "«Нет» отменяет и убирает вопрос");
 
+    const panelCount = t.count(/Панель администратора/, dmOf(1));
+    await t.click(1, panel, "🏆 MVP", { dm: true });
+    t.ok(t.count(/Панель администратора/, dmOf(1)) === panelCount && /Голосование и рейтинг/.test(panel.text),
+      "раздел обновляет ту же панель без новых сообщений");
+    t.ok(!t.buttons(panel).includes("🗑 Сброс всего MVP"), "сброс спрятан на отдельном экране");
     await t.click(1, panel, "🗳 Начать голосование", { dm: true });
     t.ok(t.find(/Голосование за MVP/) && t.find(/Голосование за MVP/).chat === GROUP, "голосование опубликовано в группе");
     await t.click(4, panel, "🏁 Итоги голосования", { dm: true });
@@ -43,6 +48,7 @@ module.exports = {
     t.ok(!t.all(GROUP).some((m) => m.text.startsWith("ℹ️") || /Панель администратора/.test(m.text)), "в группе нет ни инструкций, ни панели");
     t.ok(!t.all(GROUP).some((m) => t.buttons(m, true).some((b) => /adm_|admin_restart|dm_/.test(b.payload))), "в группе нет ни одной админ-кнопки");
 
+    await t.click(1, panel, "‹ Главное меню", { dm: true });
     await t.click(1, panel, "⏹ Закрыть запись", { dm: true });
     await t.click(1, t.find(/Закрыть её без открытия новой/, dmOf(1)), "Да, закрыть", { dm: true });
     t.ok(t.all(GROUP).find((m) => m.text.startsWith("Футбол в")).text.includes("— Запись закрыта —"), "запись закрыта из лички");

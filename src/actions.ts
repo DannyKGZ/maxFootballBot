@@ -196,7 +196,7 @@ export async function requestMvpReset(
     scope === "season"
       ? "Обнулить сезонный рейтинг MVP? Общий счёт за всё время сохранится."
       : "Обнулить ВЕСЬ рейтинг MVP — и общий, и сезонный? Вернуть счёт будет нельзя.";
-  await api.sendMessageToChat(replyChatId, { text, attachments: [mvpResetKeyboard(userId, scope)] });
+  await api.sendMessageToChat(replyChatId, { text, attachments: [mvpResetKeyboard(userId, scope, groupChatId === replyChatId ? undefined : groupChatId)] });
   return { toast: "Подтвердите ниже" };
 }
 

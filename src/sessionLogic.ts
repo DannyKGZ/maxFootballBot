@@ -8,10 +8,9 @@ import * as api from "./maxApi";
 import {
   rosterKeyboard,
   confirmCloseKeyboard,
-  removeChoiceKeyboard,
   confirmRestartKeyboard,
 } from "./keyboard";
-import { buildRosterText, fullName } from "./messageFormatter";
+import { buildRosterText, escapeHtml, fullName, mention } from "./messageFormatter";
 import {
   clearPendingAction,
   deleteSession,
@@ -293,18 +292,6 @@ export async function isChatAdmin(chatId: number, userId: number): Promise<boole
 
 type NewPlayer = Pick<Player, "displayName" | "lastName" | "profileName">;
 
-/** Добавляет сразу нескольких игроков и обновляет список ОДИН раз (лимит 2 сообщения/сек на чат). */
-/** Индекс записи пользователя по имени (последняя подходящая); без имени/совпадения — его последняя запись. -1, если записей нет. */
-function findOwnIndex(session: FootballSession, userId: number, name?: string): number {
-  const own = session.players.map((p, i) => ({ p, i })).filter((x) => x.p.userId === userId);
-  if (own.length === 0) return -1;
-  if (name) {
-    const byName = own.filter((x) => x.p.displayName.toLowerCase() === name.toLowerCase());
-    if (byName.length) return byName[byName.length - 1].i;
-  }
-  return own[own.length - 1].i;
-}
-
 /** Проверка имён из "+Имя +Имя": null — всё в порядке, иначе текст ошибки для чата. */
 export function validateNames(names: string[]): string | null {
   if (names.length > config.maxNamesPerMessage) {
@@ -354,21 +341,26 @@ async function removePlayerAt(session: FootballSession, index: number, byAdmin =
   recomputeReserveFlags(session);
   saveRosterChange(session, eventId);
 
-  // Сначала — кто ушёл и кто поднялся из резерва, потом свежий список (он должен быть последним в чате):
-  //   ➖ Рома ушёл из записи
-  //   ⬆️ Янис заменил Рому (из резерва)
+  // Только собственная запись имеет подтверждённую связь с профилем MAX.
+  // Для записи друга userId принадлежит тому, кто его записал, а не другу.
+  const profileName = !byAdmin ? removed.profileName?.trim() : undefined;
+  const safe = profileName ? escapeHtml : (text: string) => text;
+  const tag = profileName ? " (@" + mention(removed.userId, profileName) + ")" : "";
+  const displayName = safe(removed.displayName) + tag;
   const reserveTag = removed.isReserve ? " (резерв)" : "";
   const whoLeft = byAdmin
-    ? `➖ ${removed.displayName}${reserveTag} убран из записи админом`
+    ? "➖ " + displayName + reserveTag + " убран из записи админом"
     : removed.profileName || !removed.addedByName
-      ? `➖ ${removed.displayName}${reserveTag} ушёл из записи`
-      : `➖ ${removed.displayName}${reserveTag} убран из записи (записывал ${removed.addedByName})`;
+      ? "➖ " + displayName + reserveTag + " ушёл из записи"
+      : "➖ " + displayName + reserveTag + " убран из записи (записывал " + safe(removed.addedByName) + ")";
   const lines = [whoLeft];
   for (const p of session.players.filter((x) => wasReserve.has(x) && !x.isReserve)) {
-    const by = p.addedByName && p.addedByName !== p.displayName ? ` (записал ${p.addedByName})` : "";
-    lines.push(`⬆️ ${p.displayName}${by} заменил ${accusativeName(removed.displayName)} (из резерва)`);
+    const by = p.addedByName && p.addedByName !== p.displayName ? " (записал " + safe(p.addedByName) + ")" : "";
+    lines.push("⬆️ " + safe(p.displayName) + by + " заменил " + safe(accusativeName(removed.displayName)) + " (из резерва)");
   }
-  await api.sendMessageToChat(session.chatId, { text: lines.join("\n") });
+  await api.sendMessageToChat(session.chatId, {
+    text: lines.join("\n"), format: profileName ? "html" : undefined,
+  }, { keepInHistory: !byAdmin });
   await repostRoster(session);
 }
 
@@ -402,103 +394,51 @@ function playerFromProfile(sender: MaxUser): NewPlayer {
   };
 }
 
-/**
- * Обработка сообщения, начинающегося с "+": голый "+" (запись себя по профилю)
- * или одно/несколько имён — "+Сергей +Владимир +Андрей" (массовый ввод).
- */
-export async function handlePlusCommand(
-  chatId: number,
-  userId: number,
-  names: string[],
-  sender: MaxUser,
-  eventId?: string,
-): Promise<"already" | void> {
+export type SignupCommand =
+  | { kind: "join"; names: string[] }
+  | { kind: "leave"; name?: string; confirmed?: boolean };
+
+export type SignupOutcome =
+  | { kind: "no_session" | "not_found" | "already" | "joined" | "replayed" }
+  | { kind: "closed" | "invalid"; text: string }
+  | { kind: "choose"; names: string[] }
+  | { kind: "removed"; name: string };
+
+/** Единые правила записи. Формат ответа зависит от канала, но состояние — нет. */
+export async function applySignup(chatId: number, actor: MaxUser, command: SignupCommand, eventId?: string): Promise<SignupOutcome> {
   const session = getSession(chatId);
-  if (!session) return; // нет активной записи в этом чате
+  if (!session) return { kind: "no_session" };
   if (eventId && session.appliedRosterEvents?.includes(eventId)) {
     await repostRoster(session);
-    return;
+    return { kind: "replayed" };
   }
-  if (!isSignupOpen(session)) {
-    await api.sendMessageToChat(chatId, { text: signupClosedText(session) });
-    return;
-  }
-
-  // Записан ли сам (через «+»); друзья, которых он записал, не считаются.
-  const alreadyRegistered = session.players.some((p) => p.userId === userId && p.profileName);
-
-
-  // Явные имена ("+Рома", "+Рома +Влад") добавляем сразу, даже если автор уже записан.
-  if (names.length) {
-    const error = validateNames(names);
-    if (error) {
-      await api.sendMessageToChat(chatId, { text: error });
-      return;
+  const userId = actor.user_id;
+  if (command.kind === "join") {
+    if (!isSignupOpen(session)) return { kind: "closed", text: signupClosedText(session) };
+    if (command.names.length) {
+      const error = validateNames(command.names);
+      if (error) return { kind: "invalid", text: error };
+    } else if (session.players.some(p => p.userId === userId && p.profileName)) {
+      return { kind: "already" };
     }
-    await addPlayers(session, userId, names.map((displayName) => ({ displayName })), sender, eventId);
-    return;
+    const players = command.names.length
+      ? command.names.map(displayName => ({ displayName }))
+      : [playerFromProfile(actor)];
+    await addPlayers(session, userId, players, actor, eventId);
+    return { kind: "joined" };
   }
 
-  // Голый "+": записываем по профилю; уже записан — ничего не делаем и ни о чём не спрашиваем
-  // (друга записывают сразу с именем: «+Рома»).
-  if (alreadyRegistered) return "already";
-  await addPlayers(session, userId, [playerFromProfile(sender)], sender, eventId);
-}
-
-/** Обработка текстового сообщения "-Имя". */
-export async function handleMinusCommand(
-  chatId: number,
-  userId: number,
-  name?: string,
-  eventId?: string,
-): Promise<void> {
-  const session = getSession(chatId);
-  if (!session) return;
-  if (eventId && session.appliedRosterEvents?.includes(eventId)) {
-    await repostRoster(session);
-    return;
-  }
-
-  const own = session.players.filter((p) => p.userId === userId);
-  if (own.length === 0) return; // записей этого пользователя нет — ничего не делаем
-  if (!isSignupOpen(session)) {
-    await api.sendMessageToChat(chatId, { text: signupClosedText(session) });
-    return;
-  }
-
-  // Без переспроса: «-» / «➖ Убрать себя» — своя запись, «-Петя» — записанный вами Петя.
-  const named = name ? own.filter((p) => p.displayName.toLowerCase() === name.toLowerCase()) : [];
-  const self = name ? undefined : own.find((p) => p.profileName);
-  const target = named[0] ?? self ?? (own.length === 1 ? own[0] : undefined);
-  if (target) {
-    await removePlayerAt(session, session.players.indexOf(target), false, eventId);
-    return;
-  }
-
-  // Сам не записан, а записал нескольких (или такого имени нет) — даём выбрать, кого убрать.
-  await api.sendMessageToChat(chatId, {
-    text: "Кого убрать из записи?",
-    attachments: [removeChoiceKeyboard(userId, own.map((p) => p.displayName))],
-  });
-}
-
-/** Выбор в списке «Кого удалить?» — удаляем сразу, без повторного подтверждения. */
-export async function handleRemovePick(chatId: number, userId: number, name: string, eventId?: string): Promise<void> {
-  const session = getSession(chatId);
-  if (!session) return;
-  if (eventId && session.appliedRosterEvents?.includes(eventId)) {
-    await repostRoster(session);
-    return;
-  }
-  if (!isSignupOpen(session)) {
-    await api.sendMessageToChat(chatId, { text: signupClosedText(session) });
-    return;
-  }
-
-  const index = findOwnIndex(session, userId, name);
-  if (index === -1) return;
-
-  await removePlayerAt(session, index, false, eventId);
+  const own = session.players.filter(p => p.userId === userId);
+  if (!command.confirmed && !own.length) return { kind: "not_found" };
+  if (!isSignupOpen(session)) return { kind: "closed", text: signupClosedText(session) };
+  const names = command.name ? own.filter(p => p.displayName.toLowerCase() === command.name?.toLowerCase()) : [];
+  // Устаревший выбор не должен снимать другую запись того же пользователя.
+  const target = command.confirmed
+    ? names[names.length - 1]
+    : names[0] ?? (command.name ? undefined : own.find(p => p.profileName)) ?? (own.length === 1 ? own[0] : undefined);
+  if (!target) return command.confirmed ? { kind: "not_found" } : { kind: "choose", names: own.map(p => p.displayName) };
+  await removePlayerAt(session, session.players.indexOf(target), false, eventId);
+  return { kind: "removed", name: target.displayName };
 }
 
 // ---- Обработка нажатий на инлайн-кнопки ----
@@ -583,47 +523,6 @@ export async function handleCloseYes(chatId: number, userId: number): Promise<vo
 
 export async function handleCloseNo(chatId: number, userId: number): Promise<void> {
   clearPendingAction(chatId, userId);
-}
-
-// ---- Запись из личного чата с ботом (кнопки в личке) ----
-
-export type JoinOutcome = "no_session" | "closed" | "already" | "joined";
-
-/** «➕ Записаться» в личке: записать себя по профилю в запись общего чата. */
-export async function joinSelf(groupChatId: number, sender: MaxUser): Promise<JoinOutcome> {
-  const session = getSession(groupChatId);
-  if (!session) return "no_session";
-  if (!isSignupOpen(session)) return "closed";
-  // «Себя» — запись с профилем (голый «+»); друзья, записанные этим человеком, не в счёт.
-  if (session.players.some((p) => p.userId === sender.user_id && p.profileName)) return "already";
-  await addPlayers(session, sender.user_id, [playerFromProfile(sender)], sender);
-  return "joined";
-}
-
-/** Имена записей, сделанных этим пользователем (для выбора «кого убрать» в личке). */
-/**
- * «➖ Убрать себя» в личке — без переспроса: своя запись (или единственная).
- * Если сам не записан, а записал нескольких — их имена для выбора.
- */
-export async function leaveSelf(groupChatId: number, userId: number): Promise<{ removed?: string; choose?: string[]; closed?: boolean }> {
-  const session = getSession(groupChatId);
-  const own = session?.players.filter((p) => p.userId === userId) ?? [];
-  if (!session || own.length === 0) return {};
-  if (!isSignupOpen(session)) return { closed: true };
-  const target = own.find((p) => p.profileName) ?? (own.length === 1 ? own[0] : undefined);
-  if (!target) return { choose: own.map((p) => p.displayName) };
-  await removePlayerAt(session, session.players.indexOf(target));
-  return { removed: target.displayName };
-}
-
-/** Убрать свою запись по имени (выбор в личке); false — такой записи уже нет. */
-export async function removeOwnByName(groupChatId: number, userId: number, name: string): Promise<boolean> {
-  const session = getSession(groupChatId);
-  if (!session || !isSignupOpen(session)) return false;
-  const index = findOwnIndex(session, userId, name);
-  if (index === -1 || session.players[index].displayName.toLowerCase() !== name.toLowerCase()) return false;
-  await removePlayerAt(session, index);
-  return true;
 }
 
 // ---- Правка списка админом (/удалить, /переименовать, редактор в личке) ----

@@ -62,6 +62,7 @@ module.exports = {
 
     // Панель админа в личке: кнопка «👕 МанишкаНосец» → выбор там же.
     await t.botStarted(1);
+    await t.click(1, t.find(/Панель администратора/, dmOf(1)), "⚙️ Управление", { dm: true });
     await t.click(1, t.find(/Панель администратора/, dmOf(1)), "👕 МанишкаНосец", { dm: true });
     const dmChoice = t.find(/^👕 манишкаНосец — сейчас: Рома/, dmOf(1));
     t.ok(!!dmChoice, "из панели в личке — выбор манишкаНосца", t.all(dmOf(1)).map((m) => m.text.slice(0, 40)));

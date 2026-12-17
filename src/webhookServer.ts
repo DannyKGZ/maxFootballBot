@@ -4,6 +4,7 @@ import { config, isManagedChat } from "./config";
 import * as api from "./maxApi";
 import { decodePayload } from "./keyboard";
 import * as sessionLogic from "./sessionLogic";
+import * as signup from "./features/signup";
 import * as actions from "./actions";
 import * as adminPanel from "./adminPanel";
 import { buildStatusText } from "./statusInfo";
@@ -220,18 +221,7 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
   if (await scheduleLogic.handleAwaitedTime(chatId, userId, text)) return;
   if (await runTextCommand({ group: chatId, reply: chatId, user: message.sender, userId, dm, text })) return;
 
-  // «+» — записать себя по профилю; «+Сергей +Владимир» — записать нескольких сразу.
-  if (text.startsWith("+")) {
-    const names = text.split("+").map((s) => s.trim()).filter(Boolean);
-    await sessionLogic.handlePlusCommand(chatId, userId, names, message.sender, message.body.mid && `message:${message.body.mid}`);
-    return;
-  }
-
-  // «-» — убрать себя; «-Рома» — убрать свою запись с этим именем (с подтверждением).
-  if (text.startsWith("-")) {
-    await sessionLogic.handleMinusCommand(chatId, userId, text.slice(1).trim() || undefined, message.body.mid && `message:${message.body.mid}`);
-    return;
-  }
+  if (await signup.handleGroupText(chatId, message.sender, text, message.body.mid && "message:" + message.body.mid)) return;
 
   // Незнакомая команда — подсказываем похожую и /help.
   const unknown = unknownCommandReply(text);
@@ -300,6 +290,29 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
     return;
   }
 
+  const isDialog = message?.recipient?.chat_type === "dialog";
+  const needsChatContext = isSettingsAction(action) || action.a.startsWith("role_") || rosterEdit.isRosterEditAction(action);
+  if (isDialog && needsChatContext && !("panelChat" in action)) {
+    await api.answerCallback(chatId, callback.callback_id, { notification: "Этот экран устарел. Откройте раздел заново." });
+    return;
+  }
+  if ("panelChat" in action) {
+    const currentGroup = isDialog ? await dmTarget(pressedByUserId) : undefined;
+    if (action.panelChat !== currentGroup || currentGroup === undefined) {
+      await api.answerCallback(chatId, callback.callback_id, { notification: "Этот экран открыт для другого чата. Откройте панель заново." });
+      return;
+    }
+  }
+
+  if (action.a === "adm_menu") {
+    const view = message?.body?.mid
+      ? await adminPanel.navigatePanel(action.panelChat, pressedByUserId, action.p)
+      : null;
+    await api.answerCallback(chatId, callback.callback_id,
+      view ? { message: view } : { notification: "Этот раздел доступен только администратору чата" });
+    return;
+  }
+
   if (isPaymentAction(action)) {
     const notification = await handlePaymentAction(chatId, pressedByUserId, message?.recipient?.chat_type === "dialog", action);
     await api.answerCallback(chatId, callback.callback_id, { notification });
@@ -348,7 +361,7 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
 
   // Кнопки участника в личке (записаться, статус, рейтинг…) — доступны всем.
   if (message?.recipient?.chat_type === "dialog" && isDmUserAction(action)) {
-    const notification = await handleDmUserAction(chatId, callback.user, action, message.body?.mid);
+    const notification = await handleDmUserAction(chatId, callback.user, action, message.body?.mid, eventId);
     await api.answerCallback(chatId, callback.callback_id, { notification });
     return;
   }
@@ -377,10 +390,8 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
     let toast: string | undefined;
     switch (action.a) {
       case "join":
-        if ((await sessionLogic.handlePlusCommand(chatId, pressedByUserId, [], callback.user, eventId)) === "already") toast = "Вы уже записаны";
-        break;
       case "leave":
-        await sessionLogic.handleMinusCommand(chatId, pressedByUserId, undefined, eventId);
+        toast = await signup.handleGroupButton(chatId, callback.user, action, eventId);
         break;
       case "help":
         toast = (await actions.sendHelp(chatId, pressedByUserId)).toast;
@@ -451,6 +462,7 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
       chatId,
       pressedByUserId,
       action,
+      message?.body?.mid,
     );
     await api.answerCallback(chatId, callback.callback_id, { notification });
     return;
@@ -461,7 +473,7 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
       await sessionLogic.handleRemoveNo(chatId, pressedByUserId);
       break;
     case "rm_pick":
-      await sessionLogic.handleRemovePick(chatId, pressedByUserId, action.n, eventId);
+      await signup.handleGroupButton(chatId, callback.user, action, eventId);
       break;
     case "restart_yes":
       await sessionLogic.handleRestartYes(chatId, pressedByUserId);

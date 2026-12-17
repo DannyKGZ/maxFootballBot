@@ -56,6 +56,8 @@ module.exports = {
     t.ok(season("Ruslan") === 1 && t.mvpCount("Ruslan") === 2, "в новом сезоне счёт идёт с нуля, общий растёт");
 
     await t.botStarted(1);
+    await t.click(1, t.find(/Панель администратора/, dmOf(1)), "🏆 MVP", { dm: true });
+    await t.click(1, t.find(/Панель администратора/, dmOf(1)), "🧹 Сброс рейтинга", { dm: true });
     await t.click(1, t.find(/Панель администратора/, dmOf(1)), "🗑 Сброс всего MVP", { dm: true });
     const q2 = t.find(/Обнулить ВЕСЬ рейтинг MVP/, dmOf(1));
     t.ok(!!q2 && !t.find(/Обнулить ВЕСЬ/, GROUP), "кнопка в панели — подтверждение в личке, не в группе");

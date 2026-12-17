@@ -33,7 +33,7 @@ module.exports = {
     t.ok(!t.lines(t.roster()).find((l) => l.includes("Сергей")).includes("Резерв"), "в списке Сергей уже в основе");
 
     await t.say(3, "-");
-    t.ok(!t.lines(t.roster()).some((l) => l.includes("Рома")) && !!t.find(/^➖ Рома ушёл из записи/), "«-» — своя запись убрана сразу, в чате «➖ Рома ушёл из записи»");
+    t.ok(!t.lines(t.roster()).some((l) => l.includes("Рома")) && !!t.find(/^➖ Рома \(@<a href="max:\/\/user\/3">Рома<\/a>\) ушёл из записи/), "«-» — своя запись убрана сразу, в чате «➖ Рома ушёл из записи»");
 
     await t.say(4, "-");
     const choice = t.find(/Кого убрать из записи\?/);

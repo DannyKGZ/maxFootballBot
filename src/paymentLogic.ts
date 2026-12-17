@@ -1,6 +1,6 @@
 import * as api from "./maxApi";
 import { NOT_ADMIN } from "./format";
-import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, paymentLedgerEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow } from "./paymentLedger";
+import { canCollectPayment, debtorLine, debtors, getRow, parseMonth, paymentMonthLabel, paymentLedgerEnabled, ensureLedger, buildLedgerText, refreshLedgerMessage, setLedgerMessage, shortDate, updateRow } from "./paymentLedger";
 import { isGameCancelled } from "./gameCancellations";
 import { hasEnoughPlayers, MIN_GAME_PLAYERS, PLAYERS_PER_TEAM } from "./gameAttendance";
 import { applyMaxPlayers, isChatAdmin } from "./sessionLogic";
@@ -164,20 +164,40 @@ export const PAID_RE = /^\/(оплатил|paid)(?:\s+([\s\S]+))?$/i;
 const lastShown = new Map<string, { rows: number[]; arg?: string }>();
 const shownKey = (chatId: number, userId: number) => `${chatId}:${userId}`;
 
+function debtorsForDisplay(chatId: number, period: NonNullable<ReturnType<typeof parseMonth>>, includeHistory: boolean) {
+  const rows = debtors(chatId, period);
+  if (!includeHistory) return rows;
+  const now = new Date();
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return rows.filter((row) => new Date(row.game_date) < nextMonth);
+}
+
 export async function debtorsCommand(groupChatId: number, userId: number, arg?: string): Promise<string> {
+  const key = shownKey(groupChatId, userId);
+  lastShown.delete(key);
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
   if (!paymentLedgerEnabled(groupChatId)) return "В этом чате учёт оплаты (проверка чеков) не включён.";
-  const period = parseMonth(arg);
+  const includeHistory = !arg?.trim();
+  const period = includeHistory ? "all" : parseMonth(arg);
   if (period === null) return "Не понял месяц. Примеры: /должники, /должники 9, /должники сентябрь, /должники все.";
-  const rows = debtors(groupChatId, period);
-  lastShown.set(shownKey(groupChatId, userId), { rows: rows.map((r) => r.id), arg });
-  const title = period === "all" ? "все месяцы" : period.label;
-  if (!rows.length) return `💰 Должников нет (${title}) 👍`;
+  const rows = debtorsForDisplay(groupChatId, period, includeHistory);
+  lastShown.set(key, { rows: rows.map((r) => r.id), arg });
+  const title = period === "all" ? (includeHistory ? "по месяцам" : "все месяцы") : period.label;
+  if (!rows.length) return "💰 Должников нет (" + title + ") 👍";
   const sum = rows.reduce((n, r) => n + r.due - r.paid, 0);
+  const lines: string[] = [];
+  let previousMonth = "";
+  rows.forEach((row, i) => {
+    const month = paymentMonthLabel(new Date(row.game_date));
+    if (period === "all" && month !== previousMonth) {
+      lines.push("", month[0].toUpperCase() + month.slice(1));
+      previousMonth = month;
+    }
+    lines.push(debtorLine(row, i));
+  });
   return [
-    `💰 Должники — ${title}: ${rows.length}, на ${sum} ₽`,
-    "",
-    ...rows.map(debtorLine),
+    "💰 Должники — " + title + ": " + rows.length + ", на " + sum + " ₽",
+    ...lines,
     "",
     "Отметить оплату: /оплатил <номер>, например /оплатил 1",
   ].join("\n");
@@ -189,7 +209,7 @@ export async function paidCommand(groupChatId: number, userId: number, arg?: str
   const nums = (arg ?? "").split(/[\s,]+/).filter(Boolean).map(Number);
   if (!nums.length || nums.some((n) => !Number.isInteger(n) || n < 1)) return "Укажите номер из /должники, например: /оплатил 5 (можно несколько: /оплатил 2 5)";
   const shown = lastShown.get(shownKey(groupChatId, userId));
-  const ids = shown?.rows ?? debtors(groupChatId, parseMonth(undefined)).map((r) => r.id);
+  const ids = shown?.rows ?? debtorsForDisplay(groupChatId, "all", true).map((r) => r.id);
   const done: string[] = [];
   const games = new Set<string>();
   for (const n of nums) {

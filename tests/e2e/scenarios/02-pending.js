@@ -14,6 +14,6 @@ module.exports = {
 
     await t.say(4, "+");
     await t.say(4, "-");
-    t.ok(!t.lines(t.roster()).some((l) => l.includes("Влад")) && !!t.find(/^➖ Влад ушёл из записи$/), "«-» — без вопроса, в чате кто ушёл");
+    t.ok(!t.lines(t.roster()).some((l) => l.includes("Влад")) && !!t.find(/^➖ Влад \(@<a href="max:\/\/user\/4">Влад<\/a>\) ушёл из записи$/), "«-» — без вопроса, в чате кто ушёл");
   },
 };

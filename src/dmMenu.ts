@@ -1,8 +1,9 @@
 import * as actions from "./actions";
 import * as api from "./maxApi";
-import { dmRemoveKeyboard, userMenuKeyboard } from "./keyboard";
+import { userMenuKeyboard } from "./keyboard";
 import { buildMvpRatingText } from "./messageFormatter";
-import { joinSelf, leaveSelf, removeOwnByName, setOwnNickname } from "./sessionLogic";
+import { setOwnNickname } from "./sessionLogic";
+import { handlePrivateButton } from "./features/signup";
 import { getMvpRating, getNickname, getSeasonStart } from "./settingsStore";
 import { buildStatusText } from "./statusInfo";
 import { chatChoiceRows, chatSwitchRow, chatTitle, dmTarget, setDmTarget, userChats } from "./dmTarget";
@@ -57,6 +58,7 @@ export async function handleDmUserAction(
   user: MaxUser,
   action: ButtonAction,
   dialogMessageId?: string,
+  eventId?: string,
 ): Promise<string> {
   const group = await dmTarget(user.user_id);
   if (!group) return "CHAT_IDS (CHAT_ID) не задан в .env";
@@ -64,31 +66,11 @@ export async function handleDmUserAction(
   const dropDialog = () => (dialogMessageId ? api.deleteMessage(dmChatId, dialogMessageId).catch(() => undefined) : undefined);
 
   switch (action.a) {
-    case "join": {
-      const outcome = await joinSelf(group, user);
-      if (outcome === "no_session") return "Сейчас записи нет — она откроется по расписанию";
-      if (outcome === "closed") return "🔒 Запись закрыта — игра уже началась";
-      if (outcome === "already") return "Вы уже записаны";
-      return "✅ Вы записаны";
-    }
-    case "leave": {
-      // Без переспроса; выбор — только если сам не записан, а записал нескольких.
-      const res = await leaveSelf(group, user.user_id);
-      if (res.closed) return "🔒 Запись закрыта — игра началась, состав меняет админ";
-      if (res.removed) return `➖ Убрано из записи: ${res.removed}`;
-      if (!res.choose) return "Вас нет в записи";
-      await api.sendMessageToChat(dmChatId, { text: "Кого убрать из записи?", attachments: [dmRemoveKeyboard(user.user_id, res.choose)] });
-      return "Выберите ниже";
-    }
-    case "dm_rm": {
-      await dropDialog();
-      return (await removeOwnByName(group, user.user_id, action.n))
-        ? `Убрано из записи: ${action.n}`
-        : "Не удалось: записи уже нет или игра началась (тогда менять состав может только админ)";
-    }
+    case "join":
+    case "leave":
+    case "dm_rm":
     case "dm_rm_cancel":
-      await dropDialog();
-      return "Отменено";
+      return handlePrivateButton(group, dmChatId, user, action, dialogMessageId, eventId);
     case "show_status":
       await api.sendMessageToChat(dmChatId, { text: buildStatusText(group), attachments: [await menu()] });
       return "Статус ниже";

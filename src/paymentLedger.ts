@@ -150,6 +150,10 @@ export function getLedgerMessageId(chatId: number, gameDate: string): string | u
 
 const MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
 
+export function paymentMonthLabel(date: Date): string {
+  return MONTHS[date.getMonth()] + " " + date.getFullYear();
+}
+
 /** Месяц для /должники: «» — текущий, «9» / «сентябрь» — этот месяц (последний прошедший такой), «все» — все. */
 export function parseMonth(arg: string | undefined, now = new Date()): { from: Date; to: Date; label: string } | "all" | null {
   const a = (arg ?? "").trim().toLowerCase();

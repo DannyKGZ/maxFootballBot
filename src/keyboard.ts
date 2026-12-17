@@ -3,20 +3,24 @@ import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
 import { progressBar } from "./messageFormatter";
 import { isCashPayment } from "./paymentDetails";
 
-function encodePayload(action: ButtonAction): string {
+function encodePayload(action: ButtonAction & { panelChat?: number }): string {
   return JSON.stringify(action);
 }
 
 export function decodePayload(payload: string | undefined): ButtonAction | null {
   if (!payload) return null;
   try {
-    return JSON.parse(payload) as ButtonAction;
+    const action: unknown = JSON.parse(payload);
+    if (!action || typeof action !== "object" || Array.isArray(action) || !("a" in action) || typeof action.a !== "string") {
+      return null;
+    }
+    return action as ButtonAction;
   } catch {
     return null;
   }
 }
 
-export function callbackButton(text: string, action: ButtonAction): KeyboardButton {
+export function callbackButton(text: string, action: ButtonAction & { panelChat?: number }): KeyboardButton {
   return { type: "callback", text, payload: encodePayload(action) };
 }
 
@@ -59,12 +63,13 @@ export function rosterKeyboard(): InlineKeyboardAttachment {
 }
 
 /** Кнопки участника в личном чате с ботом — действуют на запись общего чата. */
-function userMenuRows(): KeyboardButton[][] {
+export function userMenuRows(panelChat?: number): KeyboardButton[][] {
+  const btn = (label: string, action: ButtonAction) => callbackButton(label, panelChat === undefined ? action : { ...action, panelChat });
   return [
-    [callbackButton("➕ Записаться", { a: "join" }), callbackButton("➖ Убрать себя", { a: "leave" })],
-    [callbackButton("📋 Статус", { a: "show_status" }), callbackButton("🏆 Рейтинг MVP", { a: "show_mvp" })],
-    [callbackButton("✏️ Изменить имя", { a: "nick" })],
-    [callbackButton("💳 Реквизиты", { a: "payment_details" })],
+    [btn("➕ Записаться", { a: "join" }), btn("➖ Убрать себя", { a: "leave" })],
+    [btn("📋 Статус", { a: "show_status" }), btn("🏆 Рейтинг MVP", { a: "show_mvp" })],
+    [btn("✏️ Изменить имя", { a: "nick" })],
+    [btn("💳 Реквизиты", { a: "payment_details" })],
   ];
 }
 
@@ -89,39 +94,14 @@ export function dmRemoveKeyboard(userId: number, names: string[]): InlineKeyboar
   };
 }
 
-/** Панель администратора — только в личном чате с ботом, действия выполняются в группе. */
-export function adminKeyboard(extraRows: KeyboardButton[][] = []): InlineKeyboardAttachment {
-  return {
-    type: "inline_keyboard",
-    payload: {
-      buttons: [
-        ...extraRows,
-        ...userMenuRows(),
-        [callbackButton("🔄 Новая запись", { a: "admin_restart" }), callbackButton("⏹ Закрыть запись", { a: "adm_close" })],
-        [callbackButton("✏️ Список игроков", { a: "adm_edit" }), callbackButton("⚽ Дележка", { a: "adm_draft" })],
-        [callbackButton("🗳 Начать голосование", { a: "adm_vote" }), callbackButton("🏁 Итоги голосования", { a: "adm_finish" })],
-        [callbackButton("🗓 Расписание", { a: "adm_schedule" }), callbackButton("🔗 Объединить в рейтинге", { a: "adm_merge" })],
-        [callbackButton("🏆 Легенда", { a: "adm_legend" }), callbackButton("👕 МанишкаНосец", { a: "adm_maniska" })],
-        [callbackButton("⚙️ Настройки", { a: "adm_settings" })],
-        [
-          callbackButton("🧹 Сброс сезона MVP", { a: "adm_mvp_reset", s: "season" }),
-          callbackButton("🗑 Сброс всего MVP", { a: "adm_mvp_reset", s: "all" }),
-        ],
-        [callbackButton("ℹ️ Инструкция", { a: "help" })],
-        [callbackButton("📬 Контакты", { a: "contacts" })],
-      ],
-    },
-  };
-}
-
 /** Подтверждение сброса рейтинга MVP — только для админа, который его запросил. */
-export function mvpResetKeyboard(userId: number, scope: "season" | "all"): InlineKeyboardAttachment {
+export function mvpResetKeyboard(userId: number, scope: "season" | "all", groupInDm?: number): InlineKeyboardAttachment {
   return {
     type: "inline_keyboard",
     payload: {
       buttons: [
         [
-          callbackButton(scope === "season" ? "Да, обнулить сезон" : "Да, обнулить всё", { a: "mvp_reset", u: userId, s: scope }),
+          callbackButton(scope === "season" ? "Да, обнулить сезон" : "Да, обнулить всё", { a: "mvp_reset", u: userId, s: scope, panelChat: groupInDm, expiresAt: groupInDm === undefined ? undefined : Date.now() + 10 * 60_000 }),
           callbackButton("Нет", { a: "mvp_reset_no", u: userId }),
         ],
       ],
@@ -130,13 +110,13 @@ export function mvpResetKeyboard(userId: number, scope: "season" | "all"): Inlin
 }
 
 /** Подтверждение опасного действия в личке админа: [Да] [Нет]. */
-export function adminConfirmKeyboard(userId: number, op: "restart" | "close"): InlineKeyboardAttachment {
+export function adminConfirmKeyboard(userId: number, op: "restart" | "close", panelChat: number, sessionCreatedAt: number): InlineKeyboardAttachment {
   const yes = op === "restart" ? "Да, начать новую" : "Да, закрыть";
   return {
     type: "inline_keyboard",
     payload: {
       buttons: [
-        [callbackButton(yes, { a: "dm_ok", u: userId, op }), callbackButton("Нет", { a: "dm_cancel", u: userId })],
+        [callbackButton(yes, { a: "dm_ok", u: userId, op, panelChat, sessionCreatedAt, expiresAt: Date.now() + 10 * 60_000 }), callbackButton("Нет", { a: "dm_cancel", u: userId })],
       ],
     },
   };

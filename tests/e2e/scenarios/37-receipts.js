@@ -91,7 +91,8 @@ module.exports = {
     t.mock.state.chatMembers = { "-1": [2, 3, 4, 5, 6], "-2": [1, 2, 3, 4, 5, 6] };
     await t.botStarted(1);
     const panel = t.find(/Панель администратора/, dmOf(1));
-    t.ok(panel && t.buttons(panel)[0] === "💰 Должники и чеки", "в панели «Лиги» — кнопка «💰 Должники и чеки»", panel && t.buttons(panel));
+    await t.click(1, panel, "💳 Оплата", { dm: true });
+    t.ok(panel && t.buttons(panel).includes("💰 Должники и чеки"), "у чата с чеками кнопка доступна в разделе оплаты", t.buttons(panel));
     await t.click(1, panel, "💰 Должники и чеки", { dm: true });
     const dm1 = t.dmTo(1);
     const list = dm1.find((m) => /^💰 Должники/.test(m.text || ""));
@@ -103,7 +104,7 @@ module.exports = {
     t.ok(!!t.find(/Только для админов/, -2), "/должники — только админ");
     await t.say(1, "/должники", { chat: -2 });
     const debt = t.all(-2).pop().text;
-    t.ok(/^💰 Должники — [а-я]+ \d{4}: 3, на 1050 ₽/.test(debt) && /\n1\. Рома \(Рома\) — 350 ₽ — \d\d\.\d\d · ⏳ чек на проверке/.test(debt), "/должники: имя (ник), сумма, дата игры, статус", debt);
+    t.ok(/^💰 Должники — по месяцам: 3, на 1050 ₽/.test(debt) && /\n1\. Рома \(Рома\) — 350 ₽ — \d\d\.\d\d · ⏳ чек на проверке/.test(debt), "/должники: имя (ник), сумма, дата игры, статус", debt);
     await t.say(1, "/оплатил 1 2 3", { chat: -2 });
     t.ok(/^✅ Отмечено как оплачено:\nРома \(Рома\) — 350 ₽/.test(t.all(-2).pop().text) && pay().text.includes("Оплатили 5 из 5:"), "/оплатил — наличные/проверено, список обновлён");
     await t.say(1, "/должники", { chat: -2 });

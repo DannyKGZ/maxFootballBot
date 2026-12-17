@@ -54,6 +54,7 @@ module.exports = {
     t.ok(memberView?.text.includes("+7 900 111-22-33") && t.buttons(memberView).length === 0, "участник видит актуальный номер, замена доступна админу");
 
     await t.botStarted(1);
+    await t.click(1, t.find(/^⚙️ Панель администратора/, dmOf(1)), "💳 Оплата", privateAction);
     await t.click(1, t.find(/^⚙️ Панель администратора/, dmOf(1)), "💳 Реквизиты", privateAction);
     const adminView = t.find(/^💳 Реквизиты/, dmOf(1));
     await t.click(3, adminView, "✏️ Заменить", privateAction);

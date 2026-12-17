@@ -7,6 +7,7 @@ import {
   scheduleTimeKeyboard,
 } from "./keyboard";
 import { applySchedule } from "./scheduler";
+import { dmTarget } from "./dmTarget";
 import { isChatAdmin } from "./sessionLogic";
 import { GameSlot, deleteSchedule, getGameSlots, getGameTime, loadSchedule, saveSchedule, setGameSlots } from "./settingsStore";
 import { gameWeekdays } from "./gameDays";
@@ -154,13 +155,17 @@ export async function handleScheduleCallback(
   chatId: number,
   userId: number,
   action: ScheduleAction,
+  messageId: string | undefined,
 ): Promise<string> {
   const dialog = dialogs.get(key(chatId, userId));
-  if (!dialog) return "Диалог устарел — начните заново командой /расписание";
+  if (!dialog || dialog.messageId !== messageId) return "Диалог устарел — начните заново командой /расписание";
+  if (chatId !== dialog.group && dialog.group !== await dmTarget(userId)) return "Диалог открыт для другого чата. Откройте расписание заново.";
+  if (!(await isChatAdmin(dialog.group, userId))) return "Только для администраторов чата";
 
   switch (action.a) {
     case "sch_day": {
       if (dialog.step !== "days") return "Дни уже выбраны";
+      if (!Number.isInteger(action.d) || action.d < 0 || action.d > 6) return "Неизвестный день";
       dialog.days = dialog.days.includes(action.d)
         ? dialog.days.filter((d) => d !== action.d)
         : [...dialog.days, action.d];
@@ -183,7 +188,7 @@ export async function handleScheduleCallback(
     case "sch_time": {
       if (dialog.step === "days") return "Сначала выберите дни";
       const match = TIME_RE.exec(action.t);
-      if (!match) return "Некорректное время";
+      if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return "Некорректное время";
       return finish(chatId, userId, dialog, Number(match[1]), Number(match[2]));
     }
     case "sch_time_custom": {
@@ -224,11 +229,15 @@ export async function handleAwaitedTime(
   text: string,
 ): Promise<boolean> {
   const dialog = dialogs.get(key(chatId, userId));
-  if (!dialog || dialog.step !== "custom_time") return false;
+  if (!dialog || dialog.step !== "custom_time" || !/^\d/.test(text.trim())) return false;
+  if ((chatId !== dialog.group && dialog.group !== await dmTarget(userId)) || !(await isChatAdmin(dialog.group, userId))) {
+    await dropDialog(chatId, userId);
+    await api.sendMessageToChat(chatId, { text: "Диалог больше не активен. Откройте /расписание в нужном чате." });
+    return true;
+  }
 
   const match = TIME_RE.exec(text.trim());
   if (!match) {
-    if (!/^\d/.test(text.trim())) return false; // не похоже на время — пусть обработают другие команды
     await api.sendMessageToChat(chatId, { text: "Неверный формат. Напишите время как ЧЧ:ММ:СС, например 20:30:00" });
     return true;
   }

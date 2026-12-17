@@ -29,7 +29,7 @@ module.exports = {
     await t.say(5, "/mvp");
     const now = seasonOf(new Date());
     const r = t.find(/^🏆 Рейтинг MVP/).text;
-    t.ok(r.includes(`Сезон «${seasonLabel(now)}»`) && r.includes(`Год ${now.gameYear} (с 01.12.${now.gameYear - 1})`) && r.includes("🥇 Ruslan — 1"), "/mvp: сезон, игровой год и всё время", r);
+    t.ok(r.includes(`Сезон «${seasonLabel(now)}»`) && r.includes(`Год ${now.gameYear} (с 01.12.${now.gameYear - 1})`) && r.includes("🥇 Ruslan — 1") && !/легенд/i.test(r), "/mvp: сезон, игровой год и всё время", r);
 
     // Смена игрового года (как 1 декабря): делаем вид, что прошлая проверка была в прошлом игровом году.
     const setPeriod = async (key) => {

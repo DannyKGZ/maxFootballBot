@@ -23,6 +23,7 @@ module.exports = {
     t.ok(!!t.find(/Только для админов/), "настройки — только админ");
 
     await t.botStarted(1);
+    await t.click(1, t.find(/Панель администратора/, dmOf(1)), "⚙️ Управление", { dm: true });
     await t.click(1, t.find(/Панель администратора/, dmOf(1)), "⚙️ Настройки", { dm: true });
     const screen = () => t.find(/^⚙️ Настройки/, dmOf(1));
     t.ok(screen() && /🏆 Легенда .*: выкл/.test(screen().text) && /👕 Манишки .*: выкл/.test(screen().text), "экран настроек в личке", screen() && screen().text);

@@ -6,6 +6,7 @@ import { db } from "./db";
 import { applyRoleChange, isChatAdmin } from "./sessionLogic";
 import { RoleHolder, RoleKind, getChatOptions, getNickname, getRole, isRoleHolderEntry, legendUntil, setChatOptions, setRole } from "./settingsStore";
 import { getArchivedSession, getSession } from "./store";
+import { callbackButton } from "./keyboard";
 import { ButtonAction, FootballSession, MaxChatMember, Player } from "./types";
 import { fullName } from "./messageFormatter";
 
@@ -70,7 +71,9 @@ const MEMBERS_PER_PAGE = 30; // 10 рядов по 3 кнопки
 const short = (s: string) => (s.length > 22 ? `${s.slice(0, 21)}…` : s);
 
 /** Сообщение выбора игрока для роли; строка — ошибка. */
-async function choiceView(groupChatId: number, kind: RoleKind, page = 0): Promise<{ text: string; attachments: InlineKeyboardAttachment[] } | string> {
+async function choiceView(groupChatId: number, kind: RoleKind, page = 0, privateView = false): Promise<{ text: string; attachments: InlineKeyboardAttachment[] } | string> {
+  const scoped = (text: string, action: ButtonAction): KeyboardButton =>
+    callbackButton(text, privateView ? { ...action, panelChat: groupChatId } : action);
   const current = getRole(groupChatId, kind);
   const cmd = kind === "legend" ? "легенда" : "манишкаНосец";
   let rows: KeyboardButton[][];
@@ -82,15 +85,15 @@ async function choiceView(groupChatId: number, kind: RoleKind, page = 0): Promis
     const pg = Math.min(Math.max(0, page), pages - 1);
     const slice = members.slice(pg * MEMBERS_PER_PAGE, (pg + 1) * MEMBERS_PER_PAGE);
     const buttons = slice.map((m) =>
-      btn(`${current?.self !== false && current?.userId === m.user_id ? "✅ " : ""}${short(fullName(m))}`, { a: "role_pick", r: kind, p: m.user_id, m: 1 }),
+      scoped(`${current?.self !== false && current?.userId === m.user_id ? "✅ " : ""}${short(fullName(m))}`, { a: "role_pick", r: kind, p: m.user_id, m: 1 }),
     );
     rows = [];
     for (let i = 0; i < buttons.length; i += 3) rows.push(buttons.slice(i, i + 3));
     if (pages > 1) {
       const nav: KeyboardButton[] = [];
-      if (pg > 0) nav.push(btn("◀️ Назад", { a: "role_page", r: kind, pg: pg - 1 }));
-      nav.push(btn(`${pg + 1} / ${pages}`, { a: "role_page", r: kind, pg }));
-      if (pg < pages - 1) nav.push(btn("Дальше ▶️", { a: "role_page", r: kind, pg: pg + 1 }));
+      if (pg > 0) nav.push(scoped("◀️ Назад", { a: "role_page", r: kind, pg: pg - 1 }));
+      nav.push(scoped(`${pg + 1} / ${pages}`, { a: "role_page", r: kind, pg }));
+      if (pg < pages - 1) nav.push(scoped("Дальше ▶️", { a: "role_page", r: kind, pg: pg + 1 }));
       rows.push(nav);
     }
     where = `участники чата, ${members.length}`;
@@ -98,7 +101,7 @@ async function choiceView(groupChatId: number, kind: RoleKind, page = 0): Promis
     const list = candidates(groupChatId);
     if (!list.length) return `В записи никого. Укажите имя: /${cmd} Володя. Сейчас ${TITLE[kind]} — ${holderText(groupChatId, kind)}.`;
     rows = list.map((p) => [
-      btn(`${isRoleHolderEntry(p, current) ? "✅ " : ""}${p.displayName}${p.profileName ? "" : ` (записывает ${p.addedByName ?? "друг"})`}`, {
+      scoped(`${isRoleHolderEntry(p, current) ? "✅ " : ""}${p.displayName}${p.profileName ? "" : ` (записывает ${p.addedByName ?? "друг"})`}`, {
         a: "role_pick",
         r: kind,
         p: p.userId,
@@ -107,8 +110,8 @@ async function choiceView(groupChatId: number, kind: RoleKind, page = 0): Promis
     ]);
     where = "записавшиеся";
   }
-  if (current) rows.push([btn("✖️ Снять роль", { a: "role_off", r: kind })]);
-  rows.push([btn("Отмена", { a: "role_cancel" })]);
+  if (current) rows.push([scoped("✖️ Снять роль", { a: "role_off", r: kind })]);
+  rows.push([scoped("Отмена", { a: "role_cancel" })]);
   const about = kind === "legend" ? "Всегда 1-й в записи, на год." : "Всегда 2-й в записи.";
   return {
     text: `${TITLE[kind]} — сейчас: ${holderText(groupChatId, kind)}. ${about}\nВыберите (${where}) или /${cmd} Имя.`,
@@ -192,7 +195,7 @@ export async function roleCommand(
     await assign(groupChatId, kind, holder);
     return `✅ ${TITLE[kind]}: ${holderText(groupChatId, kind)}.${holder.self !== false || found ? "" : ` Записывать его будет ${sender.first_name.trim()} (как «+${text}»).`}`;
   }
-  const view = await choiceView(groupChatId, kind);
+  const view = await choiceView(groupChatId, kind, 0, groupChatId !== replyChatId);
   if (typeof view === "string") return view;
   await api.sendMessageToChat(replyChatId, view);
   return "";
@@ -282,7 +285,7 @@ export async function handleRoleAction(
     }
     case "role_page": {
       if (!(await isChatAdmin(groupChatId, userId))) return "Только для администраторов";
-      const view = await choiceView(groupChatId, action.r, action.pg);
+      const view = await choiceView(groupChatId, action.r, action.pg, groupChatId !== messageChatId);
       if (typeof view === "string") return view;
       if (messageId) await api.editMessage(messageChatId, messageId, view).catch(() => undefined);
       return `Страница ${action.pg + 1}`;

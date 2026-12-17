@@ -1,6 +1,7 @@
 import { NOT_ADMIN } from "./format";
 import * as api from "./maxApi";
-import { InlineKeyboardAttachment, KeyboardButton } from "./maxApi";
+import { InlineKeyboardAttachment } from "./maxApi";
+import { callbackButton } from "./keyboard";
 import { chatTitle } from "./dmTarget";
 import { toggleRole } from "./rolesLogic";
 import { isChatAdmin } from "./sessionLogic";
@@ -29,7 +30,6 @@ const CYCLES: Record<Cycle, number[]> = {
   voteAutoClose: [0, 6, 12, 24, 48],
 };
 
-const btn = (text: string, action: SettingsAction): KeyboardButton => ({ type: "callback", text, payload: JSON.stringify(action) });
 const mark = (on: boolean) => (on ? "✅" : "❌");
 const minutes = (m: number) => (m % 60 === 0 ? `${m / 60} ч` : `${m} мин`);
 
@@ -63,7 +63,9 @@ function settingsText(chatId: number, title: string): string {
   ].join("\n");
 }
 
-function settingsKeyboard(chatId: number): InlineKeyboardAttachment {
+function settingsKeyboard(chatId: number, replyChatId: number): InlineKeyboardAttachment {
+  const btn = (text: string, action: SettingsAction) =>
+    callbackButton(text, chatId === replyChatId ? action : { ...action, panelChat: chatId });
   const o = getChatOptions(chatId);
   const t = (key: Toggle, label: string) => btn(`${mark(isOn(chatId, o, key))} ${label}`, { a: "cfg", k: key });
   return {
@@ -86,7 +88,7 @@ function settingsKeyboard(chatId: number): InlineKeyboardAttachment {
 /** /настройки — экран настроек с кнопками туда, откуда спросили. */
 export async function settingsCommand(groupChatId: number, replyChatId: number, userId: number): Promise<string> {
   if (!(await isChatAdmin(groupChatId, userId))) return NOT_ADMIN;
-  await api.sendMessageToChat(replyChatId, { text: settingsText(groupChatId, await chatTitle(groupChatId)), attachments: [settingsKeyboard(groupChatId)] });
+  await api.sendMessageToChat(replyChatId, { text: settingsText(groupChatId, await chatTitle(groupChatId)), attachments: [settingsKeyboard(groupChatId, replyChatId)] });
   return "";
 }
 
@@ -120,7 +122,7 @@ export async function handleSettingsAction(groupChatId: number, replyChatId: num
   } else if (key === "mvpCongrats" || key === "sticky") {
     setChatOptions(groupChatId, { [key]: !o[key] });
     toast = o[key] ? "Выключено" : "Включено";
-  } else if (key in CYCLES) {
+  } else if (Object.prototype.hasOwnProperty.call(CYCLES, key)) {
     const values = CYCLES[key as Cycle];
     const next = values[(values.indexOf(o[key as Cycle]) + 1) % values.length];
     setChatOptions(groupChatId, { [key]: next });
@@ -131,7 +133,7 @@ export async function handleSettingsAction(groupChatId: number, replyChatId: num
   if (messageId) {
     await api.editMessage(replyChatId, messageId, {
       text: settingsText(groupChatId, await chatTitle(groupChatId)),
-      attachments: [settingsKeyboard(groupChatId)],
+      attachments: [settingsKeyboard(groupChatId, replyChatId)],
     }).catch((err) => console.warn("[settings] настройка сохранена, экран не обновился:", err));
   }
   return toast;

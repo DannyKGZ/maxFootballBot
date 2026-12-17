@@ -159,6 +159,8 @@ export interface MaxUpdate {
   [key: string]: unknown;
 }
 
+export type AdminPage = "home" | "mvp" | "manage" | "payments" | "player" | "help" | "mvp_reset";
+
 // Payload инлайн-кнопок, которые генерирует бот (см. src/keyboard.ts)
 export type ButtonAction =
   | { a: "contacts" }
@@ -210,15 +212,16 @@ export type ButtonAction =
   | { a: "adm_settings" } // «⚙️ Настройки» в панели админа
   | { a: "cfg"; k: string } // кнопка экрана настроек (chatSettings.ts)
   | { a: "adm_merge" } // подсказка по объединению имён в рейтинге MVP (панель админа) // инструкция — приходит нажавшему в личку
+  | { a: "adm_menu"; p: AdminPage; panelChat: number }
   | { a: "adm_vote" }
   | { a: "adm_finish" }
   | { a: "adm_close" }
   | { a: "adm_schedule" }
-  | { a: "dm_ok"; u: number; op: "restart" | "close" } // подтверждение в личке админа
+  | { a: "dm_ok"; u: number; op: "restart" | "close"; panelChat: number; sessionCreatedAt: number; expiresAt: number } // подтверждение в личке админа
   | { a: "dm_cancel"; u: number }
   // Сброс рейтинга MVP: s = "season" (только сезон) или "all" (весь рейтинг)
   | { a: "adm_mvp_reset"; s: "season" | "all" } // кнопка в панели админа
-  | { a: "mvp_reset"; u: number; s: "season" | "all" } // «Да, обнулить»
+  | { a: "mvp_reset"; u: number; s: "season" | "all"; panelChat?: number; expiresAt?: number } // «Да, обнулить»
   | { a: "mvp_reset_no"; u: number }
   | { a: "mvp_vote"; c: number }
   | { a: "mvp_results" } // «📊 Посмотреть итоги» под голосованием // c = VoteCandidate.index — доступна всем, право/лимит проверяются на сервере

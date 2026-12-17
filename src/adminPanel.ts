@@ -1,9 +1,9 @@
-import { KeyboardButton } from "./maxApi";
+import { adminMenuKeyboard, adminPageTitle, isAdminPage } from "./adminMenu";
 import { paymentLedgerEnabled } from "./paymentLedger";
 import { sendDebtorsWithReceipts } from "./paymentLogic";
 import { config } from "./config";
 import * as api from "./maxApi";
-import { adminConfirmKeyboard, adminKeyboard, userMenuKeyboard } from "./keyboard";
+import { adminConfirmKeyboard, userMenuKeyboard } from "./keyboard";
 import { buildAdminHelpParts, buildUserWelcome } from "./helpInfo";
 import * as actions from "./actions";
 import { chatSwitchRow, chatTitle, dmTarget } from "./dmTarget";
@@ -12,7 +12,7 @@ import { draftCommand } from "./draftLogic";
 import * as scheduleLogic from "./scheduleLogic";
 import * as sessionLogic from "./sessionLogic";
 import { getSession, getVoteSession } from "./store";
-import { ButtonAction } from "./types";
+import { AdminPage, ButtonAction, FootballSession } from "./types";
 import * as voteLogic from "./voteLogic";
 import { getMvpRating } from "./settingsStore";
 import { settingsCommand } from "./chatSettings";
@@ -26,12 +26,13 @@ import { settingsCommand } from "./chatSettings";
 
 // Чат, которым управляют из лички, — свой у каждого (см. dmTarget.ts).
 
-async function statusText(group: number): Promise<string> {
+async function statusText(group: number, page: AdminPage): Promise<string> {
   const session = getSession(group);
   const vote = getVoteSession(group);
-  const signup = session ? `идёт, записано ${session.players.length}` : "нет";
+  const signup = session ? (session.closedAt ? "закрыта" : "открыта") + " · игроков: " + session.players.length : "нет активной записи";
   const voting = vote ? `идёт, голосов ${vote.votes.length}` : "нет";
-  return `⚙️ Панель администратора — ${await chatTitle(group)}\nЗапись: ${signup}\nГолосование: ${voting}`;
+  const heading = "⚙️ Панель администратора — " + await chatTitle(group);
+  return page === "home" ? heading + "\nЗапись: " + signup + "\nГолосование: " + voting : heading + "\n\n" + adminPageTitle[page];
 }
 
 /** Показывает панель в личке; не-админу — отказ. */
@@ -41,27 +42,38 @@ export async function sendPanel(dmChatId: number, userId: number): Promise<void>
     await api.sendMessageToChat(dmChatId, { text: "CHAT_IDS (CHAT_ID) не задан в .env — не знаю, каким чатом управлять." });
     return;
   }
-  const switchRow = await chatSwitchRow(userId);
   if (!(await sessionLogic.isChatAdmin(group, userId))) {
+    const switchRow = await chatSwitchRow(userId);
     // Участнику в личке — приветствие, его статус и кнопки меню (панель только для админов).
     const header = config.chatIds.length > 1 ? `Чат: ${await chatTitle(group)}\n\n` : "";
     await api.sendMessageToChat(dmChatId, { text: header + buildUserWelcome(group, userId), attachments: [userMenuKeyboard(switchRow)] });
     return;
   }
-  // Чат с проверкой чеков — кнопка «💰 Должники и чеки».
-  const debtorsRow: KeyboardButton[][] = paymentLedgerEnabled(group)
-    ? [[{ type: "callback", text: "💰 Должники и чеки", payload: JSON.stringify({ a: "adm_debtors" }) }]]
-    : [];
-  await api.sendMessageToChat(dmChatId, { text: await statusText(group), attachments: [adminKeyboard([...switchRow, ...debtorsRow])] });
+  await api.sendMessageToChat(dmChatId, await panelMessage(group, userId, "home"));
+}
+
+async function panelMessage(group: number, userId: number, page: AdminPage): Promise<api.NewMessageBody> {
+  const switchRows = page === "home" ? await chatSwitchRow(userId) : [];
+  return {
+    text: await statusText(group, page),
+    attachments: [adminMenuKeyboard(group, page, switchRows, paymentLedgerEnabled(group))],
+  };
+}
+
+/** Навигация обновляет исходную панель и не меняет ни одной настройки. */
+export async function navigatePanel(group: number, userId: number, page: unknown): Promise<api.NewMessageBody | null> {
+  if (!isAdminPage(page) || !(await sessionLogic.isChatAdmin(group, userId))) return null;
+  return panelMessage(group, userId, page);
 }
 
 /** Опасное действие при непустой записи — спрашиваем в личке, а не в группе. */
-async function askConfirm(dmChatId: number, userId: number, op: "restart" | "close", players: number) {
+async function askConfirm(dmChatId: number, userId: number, op: "restart" | "close", session: FootballSession) {
+  const players = session.players.length;
   const text =
     op === "restart"
       ? `В записи ${players} чел. Начать новую? Старая запись закроется.`
       : `В записи ${players} чел. Закрыть её без открытия новой?`;
-  await api.sendMessageToChat(dmChatId, { text, attachments: [adminConfirmKeyboard(userId, op)] });
+  await api.sendMessageToChat(dmChatId, { text: (await chatTitle(session.chatId)) + "\n" + text, attachments: [adminConfirmKeyboard(userId, op, session.chatId, session.createdAt)] });
 }
 
 /**
@@ -78,7 +90,7 @@ export async function handlePanelAction(
   if (!group) return "CHAT_IDS (CHAT_ID) не задан в .env";
   if (!(await sessionLogic.isChatAdmin(group, userId))) return "Только для администраторов чата";
 
-  const players = getSession(group)?.players.length ?? 0;
+  const session = getSession(group);
   const dropDialog = async () => {
     if (!dialogMessageId) return;
     try {
@@ -90,23 +102,26 @@ export async function handlePanelAction(
 
   switch (action.a) {
     case "admin_restart":
-      if (players > 0) {
-        await askConfirm(dmChatId, userId, "restart", players);
+      if (session?.players.length) {
+        await askConfirm(dmChatId, userId, "restart", session);
         return "Подтвердите ниже";
       }
       await sessionLogic.handleRestartYes(group, userId);
       return "Новая запись опубликована";
 
     case "adm_close":
-      if (!getSession(group)) return "Сейчас нет активной записи";
-      if (players > 0) {
-        await askConfirm(dmChatId, userId, "close", players);
+      if (!session) return "Сейчас нет активной записи";
+      if (session.players.length) {
+        await askConfirm(dmChatId, userId, "close", session);
         return "Подтвердите ниже";
       }
       await sessionLogic.handleCloseYes(group, userId);
       return "Запись закрыта";
 
     case "dm_ok":
+      if (action.u !== userId || action.panelChat !== group || !session || session.closedAt || session.createdAt !== action.sessionCreatedAt ||
+          !Number.isFinite(action.expiresAt) || action.expiresAt <= Date.now() ||
+          (action.op !== "restart" && action.op !== "close")) return "Подтверждение устарело. Откройте панель заново.";
       await dropDialog();
       if (action.op === "restart") {
         await sessionLogic.handleRestartYes(group, userId);
@@ -116,6 +131,7 @@ export async function handlePanelAction(
       return "Запись закрыта";
 
     case "dm_cancel":
+      if (action.u !== userId) return "Это не ваше подтверждение";
       await dropDialog();
       return "Отменено";
 
@@ -147,10 +163,14 @@ export async function handlePanelAction(
       return (await actions.requestMvpReset(group, dmChatId, userId, action.s)).toast ?? "Готово";
 
     case "mvp_reset":
+      if (action.u !== userId || action.panelChat !== group || action.expiresAt === undefined ||
+          !Number.isFinite(action.expiresAt) || action.expiresAt <= Date.now() ||
+          (action.s !== "season" && action.s !== "all")) return "Подтверждение устарело. Откройте панель заново.";
       await dropDialog();
       return (await actions.confirmMvpReset(group, userId, action.s)).toast ?? "Готово";
 
     case "mvp_reset_no":
+      if (action.u !== userId) return "Это не ваше подтверждение";
       await dropDialog();
       return "Отменено";
 

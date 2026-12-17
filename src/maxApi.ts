@@ -119,11 +119,12 @@ export function onChatMessageSent(listener: SentListener): void {
 export async function sendMessageToChat(
   chatId: number,
   body: NewMessageBody,
+  options: { keepInHistory?: boolean } = {},
 ): Promise<SendMessageResult> {
   const res = await throttled(chatId, () =>
     request<SendMessageResult>("POST", "/messages", { chat_id: chatId }, body),
   );
-  trackSentMessage(chatId, res.message.body.mid);
+  if (!options.keepInHistory) trackSentMessage(chatId, res.message.body.mid);
   for (const listener of sentListeners) listener(chatId, res.message.body.mid);
   return res;
 }

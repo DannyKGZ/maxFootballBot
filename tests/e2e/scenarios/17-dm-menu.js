@@ -20,7 +20,7 @@ module.exports = {
     await t.say(4, "+Друг Влада");
     await t.click(4, menu, "➖ Убрать себя", { dm: true });
     t.ok(t.toast() === "➖ Убрано из записи: Влад" && t.lines(t.roster()).join("|") === "1. Друг Влада" && !t.find(/Кого убрать/, dmOf(4)), "«Убрать себя» — своя запись убрана сразу, без вопроса", t.lines(t.roster()));
-    t.ok(!!t.find(/^➖ Влад ушёл из записи$/, GROUP), "в чате — кто ушёл");
+    t.ok(!!t.find(/^➖ Влад \(@<a href="max:\/\/user\/4">Влад<\/a>\) ушёл из записи$/, GROUP), "в чате — кто ушёл");
     await t.say(4, "+Брат Влада");
     await t.click(4, menu, "➖ Убрать себя", { dm: true });
     const pick = t.find(/Кого убрать из записи\?/, dmOf(4));
