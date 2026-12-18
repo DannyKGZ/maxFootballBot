@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { gameAt } from "./gameIdentity";
 import { config } from "./config";
 import { db } from "./db";
@@ -5,7 +6,7 @@ import { dmTarget } from "./dmTarget";
 import { cancelAndNotify, restoreAndRefresh } from "./gameCancelLogic";
 import { isGameCancelled, isGamePublicationSuppressed } from "./gameCancellations";
 import { computeNextGameDate, isSignupOpen, nextPlayablePublication } from "./gameDays";
-import { dateFull, NOT_ADMIN, timeHM } from "./format";
+import { dateFull, dateShort, NOT_ADMIN, timeHM, WEEKDAYS_SHORT } from "./format";
 import { callbackButton } from "./keyboard";
 import * as api from "./maxApi";
 import { isChatAdmin, refreshEditedRoster } from "./sessionLogic";
@@ -13,7 +14,7 @@ import { getArchivedSession, getCancelledGameSession, getSession, getVoteSession
 import type { ButtonAction, FootballSession } from "./types";
 
 type GroupOpen = Extract<ButtonAction, { a: "game_open_group" }>;
-type GameAction = Extract<ButtonAction, { a: "game_edit" | "game_cancel_confirm" }>;
+type GameAction = Extract<ButtonAction, { a: "game_edit" | "game_cancel_confirm" | "game_edit_pick" }>;
 type GameField = Exclude<Extract<GameAction, { a: "game_edit" }>["op"], "cancel" | "restore">;
 type GameRef = { panelChat: number; sessionCreatedAt: number; gameDate: string; revision?: string };
 const TTL = 10 * 60_000;
@@ -23,7 +24,13 @@ const fields = {
   time: "Напишите новое время в формате ЧЧ:ММ.",
   description: "Напишите описание этой игры (до 250 символов) или «очистить».",
 };
-const pending = new Map<number, GameRef & { channel: number; inGroup: boolean; messageId?: string; field: GameField; expiresAt: number }>();
+type EditPrompt = GameRef & {
+  channel: number; inGroup: boolean; messageId?: string; field: GameField;
+  expiresAt: number; token: string; hour?: string; dates?: Array<[string, string]>;
+};
+const pending = new Map<number, EditPrompt>();
+const hours = Array.from({ length: 8 }, (_, i) => String(i + 16));
+const minutes = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
 const gameWhen = (value: string) => dateFull(new Date(value)) + " в " + timeHM(new Date(value));
 
 function exactGame(ref: GameRef): FootballSession | undefined {
@@ -45,7 +52,7 @@ export function gameEditRows(session: FootballSession, groupOwner?: number, canc
 }
 
 export function isGameEditAction(action: ButtonAction): action is GameAction {
-  return action.a === "game_edit" || action.a === "game_cancel_confirm";
+  return action.a === "game_edit" || action.a === "game_cancel_confirm" || action.a === "game_edit_pick";
 }
 
 export async function openGroupGame(chatId: number, userId: number, action: GroupOpen, messageId?: string): Promise<string> {
@@ -63,9 +70,17 @@ export async function openGroupGame(chatId: number, userId: number, action: Grou
   return "Управление игрой ниже";
 }
 
-export async function handleGameEditAction(channel: number, userId: number, action: GameAction, inGroup = false): Promise<string> {
+export async function handleGameEditAction(
+  channel: number, userId: number, action: GameAction, inGroup = false, messageId?: string,
+): Promise<string> {
   const group = inGroup ? channel : await dmTarget(userId);
-  if (group !== action.panelChat || (inGroup ? action.groupOwner !== userId : action.groupOwner !== undefined)) return stale;
+  if (group !== action.panelChat) return stale;
+  if (action.a === "game_edit_pick") {
+    if (action.u !== userId) return stale;
+    if (!(await isChatAdmin(group, userId, true))) return NOT_ADMIN;
+    return handleGamePick(channel, userId, action, inGroup, messageId);
+  }
+  if (inGroup ? action.groupOwner !== userId : action.groupOwner !== undefined) return stale;
   if (!(await isChatAdmin(group, userId, true))) return NOT_ADMIN;
   if (action.a === "game_edit" && action.op === "restore") {
     return restoreAndRefresh(group, action.gameDate, action.sessionCreatedAt, action.revision);
@@ -93,16 +108,93 @@ export async function handleGameEditAction(channel: number, userId: number, acti
   if (action.op !== "date" && action.op !== "time" && action.op !== "description") return stale;
   const now = Date.now();
   for (const [id, value] of pending) if (value.expiresAt <= now) pending.delete(id);
-  const prompt = { panelChat: group, sessionCreatedAt: session.createdAt, gameDate: session.date, revision: session.gameEditRevision,
-    field: action.op, channel, inGroup, expiresAt: now + TTL, messageId: undefined as string | undefined };
+  const prompt: EditPrompt = {
+    panelChat: group, sessionCreatedAt: session.createdAt, gameDate: session.date, revision: session.gameEditRevision,
+    field: action.op, channel, inGroup, expiresAt: now + TTL, token: randomUUID(),
+    dates: action.op === "date" ? upcomingDates(session.date, now) : undefined,
+  };
   pending.set(userId, prompt);
-  const message = await api.sendMessageToChat(channel, { notify: !inGroup,
-    text: "Игра " + gameWhen(session.date) + " (" + config.timezone + ").\n" + fields[action.op] +
-      (inGroup ? (action.op === "time"
-        ? "\nМожно отправить время в чат отдельным сообщением или ответить здесь."
-        : "\nОтветьте на это сообщение.") : "") + "\nВыйти без изменений: /отмена." });
+  const message = await api.sendMessageToChat(channel, { notify: !inGroup, ...promptBody(prompt, userId) });
   prompt.messageId = message.message.body.mid;
-  return "Напишите новое значение";
+  return prompt.field === "description" ? "Напишите описание" : "Выберите вариант или введите вручную";
+}
+
+function upcomingDates(gameDate: string, now: number): Array<[string, string]> {
+  const dates: Array<[string, string]> = [];
+  const today = new Date(now);
+  for (let offset = 0; offset <= 7 && dates.length < 7; offset++) {
+    const day = new Date(today);
+    day.setDate(day.getDate() + offset);
+    const value = dateFull(day);
+    const kickoff = newStart(gameDate, "date", value);
+    if (kickoff && +kickoff > now) dates.push([WEEKDAYS_SHORT[day.getDay()] + " " + dateShort(day), value]);
+  }
+  return dates;
+}
+
+function promptBody(prompt: EditPrompt, userId: number): api.NewMessageBody {
+  const button = (text: string, value: string) => callbackButton(text, {
+    a: "game_edit_pick", panelChat: prompt.panelChat, u: userId, token: prompt.token, value,
+  });
+  let choices: api.KeyboardButton[] = [];
+  let guidance = "";
+  if (prompt.field === "time") {
+    choices = prompt.hour === undefined
+      ? hours.map(h => button(h + " ч", h))
+      : minutes.map(m => button(":" + m, m));
+    guidance = prompt.hour === undefined
+      ? "\nВыберите час, затем минуты."
+      : "\nВыбран час " + prompt.hour + ":__. Выберите минуты.";
+  } else if (prompt.field === "date") {
+    choices = (prompt.dates ?? []).map(([label, date]) => button(label, date));
+    guidance = "\nВыберите дату. Время игры останется прежним.";
+  }
+  const rows: api.KeyboardButton[][] = [];
+  for (let i = 0; i < choices.length; i += 4) rows.push(choices.slice(i, i + 4));
+  if (prompt.hour !== undefined) rows.push([button("‹ Другой час", "back")]);
+  return {
+    text: "Игра " + gameWhen(prompt.gameDate) + " (" + config.timezone + ").\n" + fields[prompt.field] + guidance +
+      (prompt.inGroup ? (prompt.field === "time"
+        ? "\nМожно отправить время в чат отдельным сообщением или ответить здесь."
+        : "\nОтветьте на это сообщение.") : "") + "\nВыйти без изменений: /отмена.",
+    attachments: rows.length ? [{ type: "inline_keyboard", payload: { buttons: rows } }] : undefined,
+  };
+}
+
+async function handleGamePick(
+  channel: number, userId: number, action: Extract<GameAction, { a: "game_edit_pick" }>, inGroup: boolean, messageId?: string,
+): Promise<string> {
+  const prompt = pending.get(userId);
+  if (!prompt || prompt.panelChat !== action.panelChat || prompt.channel !== channel || prompt.inGroup !== inGroup ||
+      !messageId || prompt.messageId !== messageId || prompt.token !== action.token || Date.now() >= prompt.expiresAt) return stale;
+  const session = exactGame(prompt);
+  if (!session) { pending.delete(userId); return stale; }
+
+  let input: string;
+  if (prompt.field === "date") {
+    if (!prompt.dates?.some(([, value]) => value === action.value)) return stale;
+    input = action.value;
+  } else if (prompt.field === "time") {
+    if (prompt.hour === undefined ? hours.includes(action.value) : action.value === "back") {
+      const hour = action.value === "back" ? undefined : action.value;
+      const next = { ...prompt, hour, token: randomUUID() };
+      pending.set(userId, next);
+      try {
+        await api.editMessage(channel, messageId, promptBody(next, userId));
+      } catch {
+        if (pending.get(userId) === next) pending.set(userId, prompt);
+        return "Не удалось обновить кнопки в MAX. Введите время вручную.";
+      }
+      return hour === undefined ? "Выберите час" : "Выберите минуты для " + hour + ":__";
+    }
+    if (prompt.hour === undefined || !minutes.includes(action.value)) return stale;
+    input = prompt.hour + ":" + action.value;
+  } else return stale;
+
+  const result = await applyGameEdit(userId, prompt, session, input);
+  if (!result.changed) return result.text;
+  await api.sendMessageToChat(channel, { text: result.text, notify: !inGroup });
+  return "Изменения сохранены";
 }
 
 const clock = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -176,20 +268,29 @@ export async function handleAwaitedGameEdit(
   if (pending.get(userId) !== prompt) return reply(stale);
   const session = exactGame(prompt);
   if (!allowed || !session || Date.now() >= prompt.expiresAt) { pending.delete(userId); return reply(stale); }
+  return reply((await applyGameEdit(userId, prompt, session, input)).text);
+}
+
+async function applyGameEdit(userId: number, prompt: EditPrompt, session: FootballSession, input: string) {
+  const unchanged = (text: string) => ({ changed: false, text });
   if (prompt.field === "description") {
-    if ([...input].length > 250) return reply(fields.description);
+    if ([...input].length > 250) return unchanged(fields.description);
     session.gameDescription = input.toLowerCase() === "очистить" ? undefined : input;
     setSession(session);
   } else {
     const next = newStart(session.date, prompt.field, input);
-    if (!next) return reply("Не понял значение. " + fields[prompt.field]);
-    if (next.toISOString() === session.date) { pending.delete(userId); return reply("Дата и время не изменились."); }
+    if (!next) return unchanged("Не понял значение. " + fields[prompt.field]);
+    if (next.toISOString() === session.date) {
+      pending.delete(userId);
+      return unchanged("Дата и время не изменились.");
+    }
     const blocked = moveBlocker(session, next);
-    if (blocked) return reply(blocked);
+    if (blocked) return unchanged(blocked);
     moveOpenSession(session, next.toISOString());
   }
   pending.delete(userId);
   const refreshed = await refreshEditedRoster(session);
-  return reply((refreshed ? "✅ Обновил карточку игры " : "Игра сохранена, но карточка в чате пока не обновилась: ") +
-    gameWhen(session.date) + ". Расписание остальных игр не изменилось.");
+  return { changed: true,
+    text: (refreshed ? "✅ Обновил карточку игры " : "Игра сохранена, но карточка в чате пока не обновилась: ") +
+      gameWhen(session.date) + ". Расписание остальных игр не изменилось." };
 }

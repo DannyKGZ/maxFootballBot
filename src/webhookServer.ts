@@ -305,7 +305,7 @@ async function handleMessageCallback(update: MaxUpdate): Promise<void> {
   if (action.a === "game_open_group" || isGameEditAction(action)) {
     const notification = action.a === "game_open_group"
       ? isDialog ? "Откройте активную запись в группе." : await openGroupGame(chatId, pressedByUserId, action, message?.body?.mid)
-      : await handleGameEditAction(chatId, pressedByUserId, action, !isDialog);
+      : await handleGameEditAction(chatId, pressedByUserId, action, !isDialog, message?.body?.mid);
     await api.answerCallback(chatId, callback.callback_id, { notification });
     return;
   }

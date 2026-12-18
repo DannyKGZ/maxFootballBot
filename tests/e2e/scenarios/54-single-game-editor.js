@@ -16,7 +16,8 @@ module.exports = {
     const get = chat => t.query("SELECT data FROM sessions WHERE chat_id = ?", chat)[0]?.data;
     const game = chat => JSON.parse(get(chat) || "null");
     const settings = () => JSON.stringify({
-      meta: t.query("SELECT key,value FROM meta WHERE key NOT LIKE 'dm_target:%' ORDER BY key"),
+      // The periodic scheduler initializes season markers independently of admin actions.
+      meta: t.query("SELECT key,value FROM meta WHERE key NOT LIKE 'dm_target:%' AND key NOT LIKE 'mvp_period:%' AND key NOT LIKE 'mvp_season_start:%' ORDER BY key"),
       schedule: t.query("SELECT * FROM chat_schedule ORDER BY chat_id"),
     });
     await t.say(1, "/старт", { chat: -1 });
@@ -90,13 +91,63 @@ module.exports = {
     await linked(1, "21:35", freshPrompt.mid);
     t.ok(game(-1).date === toISO(nextDay(1), "21:35") &&
       t.mock.messages.get(groupRoster).text.includes("21:35"), "точный ответ по-прежнему меняет время в той же карточке");
+    await t.click(1, t.mock.messages.get(groupRoster), "⚽ Игра");
+    const hourControl = t.all(-1).filter(m => /^⚽ Управление игрой/.test(m.text)).pop();
+    await t.click(1, hourControl, "🕒 Изменить время");
+    const hourPrompt = t.all(-1).filter(m => /^Игра .*\nНапишите новое время/.test(m.text)).pop();
+    await t.click(1, hourPrompt, "20 ч", { chat: -2 });
+    t.ok(/заново/.test(t.toast()) && game(-1).date === toISO(nextDay(1), "21:35"),
+      "час нельзя выбрать через другой чат");
+    await t.click(1, hourPrompt, "20 ч");
+    const minutePrompt = structuredClone(t.mock.messages.get(hourPrompt.mid));
+    t.ok(minutePrompt.text.includes("20:__") && t.buttons(minutePrompt).includes(":20") && t.buttons(minutePrompt).includes(":30"),
+      "после выбора часа доступны минуты, а сама игра пока не изменилась");
+    await t.click(1, minutePrompt, "‹ Другой час");
+    const hoursAgain = t.mock.messages.get(hourPrompt.mid);
+    await t.click(1, hoursAgain, "21 ч");
+    await t.click(1, minutePrompt, ":20");
+    t.ok(/заново/.test(t.toast()) && game(-1).date === toISO(nextDay(1), "21:35"),
+      "устаревшая кнопка минут не применяется к другому часу");
+    const nowMinutes = t.mock.messages.get(hourPrompt.mid);
+    await t.click(1, nowMinutes, "‹ Другой час");
+    await t.click(1, t.mock.messages.get(hourPrompt.mid), "20 ч");
+    const chooseMinute = t.mock.messages.get(hourPrompt.mid);
+    await t.click(4, chooseMinute, ":20");
+    t.ok(/заново/.test(t.toast()) && game(-1).date === toISO(nextDay(1), "21:35"),
+      "другой участник не может применить выбранные минуты");
+    await t.click(1, chooseMinute, ":20");
+    t.ok(game(-1).date === toISO(nextDay(1), "20:20") && game(-1).messageId === groupRoster &&
+      t.mock.messages.get(groupRoster).text.includes("20:20") &&
+      t.all(-1).some(m => /^✅ Обновил карточку игры .*20:20/.test(m.text)),
+      "кнопка минут применяет 20:20 в существующей карточке и подтверждает обновление");
+
     await t.click(1, panel, "📅 Изменить дату", dm);
     t.ok(/заново/.test(t.toast()), "старое меню не редактирует уже перенесённую игру");
     await t.click(1, panel, "‹ Главное меню", dm);
     await t.click(1, panel, "⚽ Игра", dm);
     await t.click(1, panel, "📅 Изменить дату", dm);
+    const datePrompt = t.all(dmOf(1)).filter(m => /^Игра .*\nНапишите дату/.test(m.text)).pop();
+    const dayButton = (days) => t.buttons(datePrompt).find(labelText => labelText.endsWith(label(nextDay(days)).slice(0, 5)));
+    t.ok(t.buttons(datePrompt).length === 7 && t.buttons(datePrompt).every(x => /^[А-Яа-я]{2} \d{2}\.\d{2}$/.test(x)),
+      "доступны семь ближайших будущих календарных дат с днями недели");
+    const beforeConflict = get(-1);
+    const beforeCard = t.mock.messages.get(groupRoster).text;
+    await t.click(1, datePrompt, dayButton(6), dm);
+    t.ok(/откроется запись на другую игру/.test(t.toast()) && get(-1) === beforeConflict &&
+      t.mock.messages.get(groupRoster).text === beforeCard, "конфликтующая дата из кнопки отвергается без частичной записи");
+    await t.say(1, label(nextDay(6)), dm);
+    t.ok(/откроется запись на другую игру/.test(t.all(dmOf(1)).pop().text) && get(-1) === beforeConflict,
+      "ручная дата проходит ту же проверку конфликтов");
+    await t.click(1, datePrompt, dayButton(3), dm);
+    t.ok(game(-1).date === toISO(nextDay(3), "20:20") && game(-1).gameId === gameId && game(-1).messageId === groupRoster &&
+      JSON.stringify(game(-1).players) === originalRoster && get(-2) === other && settings() === config &&
+      t.all(dmOf(1)).some(m => m.text.startsWith("✅ Обновил карточку игры " + label(nextDay(3)) + " в 20:20")),
+      "кнопка даты сохраняет время, состав и карточку, подтверждает перенос и не затрагивает другой чат");
+    await t.click(1, panel, "‹ Главное меню", dm);
+    await t.click(1, panel, "⚽ Игра", dm);
+    await t.click(1, panel, "📅 Изменить дату", dm);
     await t.say(1, label(nextDay(2)), dm);
-    const moved = toISO(nextDay(2), "21:35");
+    const moved = toISO(nextDay(2), "20:20");
     t.ok(game(-1).date === moved && game(-1).gameId === gameId && game(-1).messageId === groupRoster &&
       JSON.stringify(game(-1).players) === originalRoster && get(-2) === other && settings() === config, "перенос сохраняет состав, карточку, настройки и второй чат");
     const identity = t.query("SELECT original_date, scheduled_at FROM football_games WHERE chat_id = -1 AND id = ?", gameId)[0];

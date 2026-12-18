@@ -203,6 +203,7 @@ export type ButtonAction =
   | { a: "adm_edit" }
   | { a: "game_open_group"; g: number; sessionCreatedAt: number; gameDate: string }
   | { a: "game_edit"; op: "date" | "time" | "description" | "cancel" | "restore"; revision?: string; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string }
+  | { a: "game_edit_pick"; panelChat: number; u: number; token: string; value: string }
   | { a: "game_cancel_confirm"; revision?: string; u: number; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string; expiresAt: number }
   // Дележка на команды (k — ключ игрока)
   | { a: "adm_draft" }
