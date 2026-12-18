@@ -98,7 +98,9 @@ export async function handleGameEditAction(channel: number, userId: number, acti
   pending.set(userId, prompt);
   const message = await api.sendMessageToChat(channel, { notify: !inGroup,
     text: "Игра " + gameWhen(session.date) + " (" + config.timezone + ").\n" + fields[action.op] +
-      (inGroup ? "\nОтветьте на это сообщение." : "") + "\nВыйти без изменений: /отмена." });
+      (inGroup ? (action.op === "time"
+        ? "\nМожно отправить время в чат отдельным сообщением или ответить здесь."
+        : "\nОтветьте на это сообщение.") : "") + "\nВыйти без изменений: /отмена." });
   prompt.messageId = message.message.body.mid;
   return "Напишите новое значение";
 }
@@ -155,11 +157,17 @@ function moveBlocker(session: FootballSession, next: Date): string | undefined {
   return undefined;
 }
 
-export async function handleAwaitedGameEdit(channel: number, userId: number, raw: string, inGroup = false, replyTo?: string): Promise<boolean> {
+export async function handleAwaitedGameEdit(
+  channel: number, userId: number, raw: string, inGroup = false, replyTo?: string, isPlainMessage = false,
+): Promise<boolean> {
   const prompt = pending.get(userId);
-  if (!prompt || prompt.channel !== channel || prompt.inGroup !== inGroup ||
-      (inGroup && (!prompt.messageId || prompt.messageId !== replyTo))) return false;
+  if (!prompt || prompt.channel !== channel || prompt.inGroup !== inGroup) return false;
   const input = raw.trim();
+  if (inGroup) {
+    if (!prompt.messageId) return false;
+    const directTime = isPlainMessage && prompt.field === "time" && clock.test(input) && Date.now() < prompt.expiresAt;
+    if (replyTo !== prompt.messageId && !directTime) return false;
+  }
   if (input.startsWith("/") && input.toLowerCase() !== "/отмена") return false;
   const reply = async (text: string) => { await api.sendMessageToChat(channel, { text, notify: !inGroup }); return true; };
   if (input.toLowerCase() === "/отмена") { pending.delete(userId); return reply("Изменения не сохранены."); }

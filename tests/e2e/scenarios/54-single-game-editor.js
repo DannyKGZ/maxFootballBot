@@ -58,19 +58,38 @@ module.exports = {
     t.ok(/заново/.test(t.toast()), "чужие кнопки управления в группе не работают");
     await t.click(1, control, "🕒 Изменить время");
     const prompt = t.find(/^Игра .*\nНапишите новое время/);
-    const reply = async (id, value) => {
+    const linked = async (id, value, mid, type = "reply") => {
       const update = t.messageUpdate(id, value, false, -1);
-      update.message.link = { type: "reply", message: { mid: prompt.mid } };
+      update.message.link = { type, message: { mid } };
       await t.post(update);
       await t.idle();
     };
+    t.ok(prompt.text.includes("отдельным сообщением"), "подсказка разрешает отправить время без ответа");
+    await t.say(4, "19:00");
+    await t.say(1, "19:00 по Москве");
+    await t.say(1, "19:00", { chat: -2 });
+    await linked(1, "19:00", control.mid);
+    await linked(1, "19:00", prompt.mid, "forward");
+    await linked(4, "19:00", prompt.mid);
+    await linked(1, "25:90", prompt.mid);
+    t.ok(game(-1).date === original && get(-2) === other, "сообщения другого игрока или чата, пересылка, чужой ответ и неверный формат не меняют игру");
     await t.say(1, "19:00");
-    await reply(4, "19:00");
-    await reply(1, "25:90");
-    t.ok(game(-1).date === original, "неподходящий ответ не сохраняет время");
-    await reply(1, "21:35");
+    t.ok(game(-1).date === toISO(nextDay(1), "19:00") && game(-1).messageId === groupRoster &&
+      t.mock.messages.get(groupRoster).text.includes("19:00"), "сообщение без ответа меняет время в исходной карточке и базе");
+    t.ok(t.all(-1).some(m => /^✅ Обновил карточку игры .*19:00/.test(m.text)),
+      "бот явно подтверждает успешное обновление карточки");
+    await t.say(1, "19:15");
+    t.ok(game(-1).date === toISO(nextDay(1), "19:00"), "тот же запрос нельзя повторно применить сообщением без ответа");
+
+    await t.click(1, t.mock.messages.get(groupRoster), "⚽ Игра");
+    const freshControl = t.all(-1).filter(m => /^⚽ Управление игрой/.test(m.text)).pop();
+    await t.click(1, freshControl, "🕒 Изменить время");
+    const freshPrompt = t.all(-1).filter(m => /^Игра .*\nНапишите новое время/.test(m.text)).pop();
+    await linked(1, "18:45", prompt.mid);
+    t.ok(game(-1).date === toISO(nextDay(1), "19:00"), "ответ на старый вопрос не меняет игру");
+    await linked(1, "21:35", freshPrompt.mid);
     t.ok(game(-1).date === toISO(nextDay(1), "21:35") &&
-      t.mock.messages.get(groupRoster).text.includes("21:35"), "время изменено в том же сообщении");
+      t.mock.messages.get(groupRoster).text.includes("21:35"), "точный ответ по-прежнему меняет время в той же карточке");
     await t.click(1, panel, "📅 Изменить дату", dm);
     t.ok(/заново/.test(t.toast()), "старое меню не редактирует уже перенесённую игру");
     await t.click(1, panel, "‹ Главное меню", dm);

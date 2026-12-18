@@ -226,7 +226,8 @@ async function handleMessageCreated(update: MaxUpdate): Promise<void> {
   }
 
   if (await handleAwaitedGameEdit(chatId, userId, text, true,
-    message.link?.type === "reply" ? message.link.message?.mid : undefined)) return;
+    message.link?.type === "reply" ? message.link.message?.mid : undefined,
+    message.link == null && !message.body.attachments?.length)) return;
   // Ручной ввод времени на шаге диалога расписания.
   if (await scheduleLogic.handleAwaitedTime(chatId, userId, text)) return;
   if (await runTextCommand({ group: chatId, reply: chatId, user: message.sender, userId, dm, text })) return;
