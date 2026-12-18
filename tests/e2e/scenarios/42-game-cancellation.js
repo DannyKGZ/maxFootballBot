@@ -47,8 +47,8 @@ module.exports = {
     t.ok(!session(-1) && !t.query("SELECT 1 FROM votes WHERE chat_id = -1").length &&
       t.query("SELECT game_date FROM game_cancellations WHERE chat_id = -1")[0]?.game_date === date, "отмена из лички сохраняется и снимает запись и голосование");
     const roster = t.mock.messages.get(messageId);
-    t.ok(/^🚫 Игра .* отменена/.test(roster?.text) && roster.attachments.length === 0 &&
-      t.count(/^🚫 Игра .* отменена/) >= 2, "список обновлён, в группе объявлена отмена");
+    t.ok(/^🚫 Игра .* отменена/.test(roster?.text) && t.buttons(roster).join() === "⚽ Игра" &&
+      t.count(/^🚫 Игра .* отменена/) >= 2, "запись закрыта, в карточке остаётся только управление и в группе объявлена отмена");
     await t.say(1, "/оплатил 1");
     t.ok(!!t.find(/Игра для оплаты №1 отменена/), "устаревший номер оплаты защищён");
     await t.say(1, "/должники все");
