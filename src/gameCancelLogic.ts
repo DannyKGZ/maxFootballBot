@@ -1,10 +1,27 @@
 import { sendMessageToChat, editMessage } from "./maxApi";
 import { computeNextGameDate } from "./gameDays";
 import { dateFull, NOT_ADMIN, timeHM } from "./format";
-import { isChatAdmin } from "./sessionLogic";
-import { cancelStoredGame, getArchivedSession, getSession } from "./store";
+import { isChatAdmin, refreshEditedRoster } from "./sessionLogic";
+import { cancelStoredGame, getArchivedSession, getCancelledGameSession, getSession, restoreStoredGame } from "./store";
 import { getLedgerMessageId } from "./paymentLedger";
 import { db } from "./db";
+import { callbackButton } from "./keyboard";
+import { buildRosterText } from "./messageFormatter";
+
+const transitions = new Set<number>();
+export async function restoreAndRefresh(chatId: number, date: string, createdAt: number, token?: string): Promise<string> {
+  if (transitions.has(chatId)) return "Карточка ещё обновляется. Попробуйте через несколько секунд.";
+  transitions.add(chatId);
+  try {
+    const restored = restoreStoredGame(chatId, date, createdAt, token);
+    if (restored.status === "collision") return "В этом чате уже есть другая запись. Отменённая игра не восстановлена.";
+    if (restored.status !== "restored") return "Игра уже началась или кнопка устарела. Откройте раздел «Игра» заново.";
+    return await refreshEditedRoster(restored.session)
+      ? "Игра восстановлена. Запись снова открыта."
+      : "Игра восстановлена и запись открыта, но не удалось обновить карточку в MAX.";
+  } finally { transitions.delete(chatId); }
+}
+
 import type { CancellationReason } from "./matchHistory";
 
 export const CANCEL_GAME_RE = /^\/(?:отмена_?игры|отменить_?игру|cancel_game)(?:\s+([\s\S]+))?$/i;
@@ -57,19 +74,32 @@ export async function cancelGameCommand(chatId: number, replyChatId: number, use
 }
 
 export async function cancelAndNotify(chatId: number, gameDate: string, reason: CancellationReason, notice: string, announce: boolean): Promise<boolean> {
-  const cancelled = cancelStoredGame(chatId, gameDate, reason);
-  if (!cancelled) return false;
+  if (transitions.has(chatId)) return false;
+  transitions.add(chatId);
+  try {
+    const cancelled = cancelStoredGame(chatId, gameDate, reason);
+    if (!cancelled) return false;
 
-  const messages = new Set([
-    ...cancelled.sessions.flatMap((session) => [session.messageId, session.draft?.messageId, session.paymentMessageId]),
-    cancelled.vote?.messageId,
-    getLedgerMessageId(chatId, gameDate),
-  ]);
-  for (const mid of messages) {
-    if (mid) await editMessage(chatId, mid, { text: notice, attachments: [] })
-      .catch((err) => console.warn("[gameCancel] не удалось обновить сообщение:", err));
-  }
-  if (announce) await sendMessageToChat(chatId, { text: notice })
-    .catch((err) => console.warn("[gameCancel] не удалось объявить отмену в группе:", err));
-  return true;
+    const messages = new Set([
+      ...cancelled.sessions.flatMap((session) => [session.messageId, session.draft?.messageId, session.paymentMessageId]),
+      cancelled.vote?.messageId,
+      getLedgerMessageId(chatId, gameDate),
+    ]);
+    const saved = getCancelledGameSession(chatId, gameDate);
+    for (const mid of messages) {
+      if (!mid) continue;
+      const body = saved?.session.messageId === mid
+        ? { text: notice + "\n\n" + buildRosterText(saved.session), attachments: [{
+            type: "inline_keyboard" as const, payload: { buttons: [[callbackButton("⚽ Игра", {
+              a: "game_open_group", g: chatId, sessionCreatedAt: saved.session.createdAt, gameDate,
+            })]] },
+          }] }
+        : { text: notice, attachments: [] };
+      await editMessage(chatId, mid, body)
+        .catch((err) => console.warn("[gameCancel] не удалось обновить сообщение:", err));
+    }
+    if (announce) await sendMessageToChat(chatId, { text: notice })
+      .catch((err) => console.warn("[gameCancel] не удалось объявить отмену в группе:", err));
+    return true;
+  } finally { transitions.delete(chatId); }
 }

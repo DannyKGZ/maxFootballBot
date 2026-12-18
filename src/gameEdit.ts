@@ -2,20 +2,20 @@ import { gameAt } from "./gameIdentity";
 import { config } from "./config";
 import { db } from "./db";
 import { dmTarget } from "./dmTarget";
-import { cancelAndNotify } from "./gameCancelLogic";
+import { cancelAndNotify, restoreAndRefresh } from "./gameCancelLogic";
 import { isGameCancelled, isGamePublicationSuppressed } from "./gameCancellations";
 import { computeNextGameDate, isSignupOpen, nextPlayablePublication } from "./gameDays";
 import { dateFull, NOT_ADMIN, timeHM } from "./format";
 import { callbackButton } from "./keyboard";
 import * as api from "./maxApi";
 import { isChatAdmin, refreshEditedRoster } from "./sessionLogic";
-import { getArchivedSession, getSession, getVoteSession, moveOpenSession, setSession } from "./store";
+import { getArchivedSession, getCancelledGameSession, getSession, getVoteSession, moveOpenSession, setSession } from "./store";
 import type { ButtonAction, FootballSession } from "./types";
 
 type GroupOpen = Extract<ButtonAction, { a: "game_open_group" }>;
 type GameAction = Extract<ButtonAction, { a: "game_edit" | "game_cancel_confirm" }>;
-type GameField = Exclude<Extract<GameAction, { a: "game_edit" }>["op"], "cancel">;
-type GameRef = { panelChat: number; sessionCreatedAt: number; gameDate: string };
+type GameField = Exclude<Extract<GameAction, { a: "game_edit" }>["op"], "cancel" | "restore">;
+type GameRef = { panelChat: number; sessionCreatedAt: number; gameDate: string; revision?: string };
 const TTL = 10 * 60_000;
 const stale = "Игра или выбранный чат изменились. Откройте раздел «Игра» заново.";
 const fields = {
@@ -29,13 +29,15 @@ const gameWhen = (value: string) => dateFull(new Date(value)) + " в " + timeHM(
 function exactGame(ref: GameRef): FootballSession | undefined {
   const session = getSession(ref.panelChat);
   return session?.createdAt === ref.sessionCreatedAt && session.date === ref.gameDate &&
+    session.gameEditRevision === ref.revision &&
     isSignupOpen(session) && !isGameCancelled(session.chatId, session.date) ? session : undefined;
 }
 
-export function gameEditRows(session: FootballSession, groupOwner?: number): api.KeyboardButton[][] {
-  const bound = { panelChat: session.chatId, sessionCreatedAt: session.createdAt, gameDate: session.date };
+export function gameEditRows(session: FootballSession, groupOwner?: number, cancelledToken?: string): api.KeyboardButton[][] {
+  const bound = { panelChat: session.chatId, sessionCreatedAt: session.createdAt, gameDate: session.date, revision: cancelledToken ?? session.gameEditRevision };
   const button = (text: string, op: Extract<GameAction, { a: "game_edit" }>["op"]) =>
     callbackButton(text, { a: "game_edit", op, groupOwner, ...bound });
+  if (cancelledToken) return [[button("↩️ Вернуть игру", "restore")]];
   return [
     [button("📅 Изменить дату", "date"), button("🕒 Изменить время", "time")],
     [button("📝 Описание игры", "description"), button("🚫 Отменить игру", "cancel")],
@@ -49,11 +51,14 @@ export function isGameEditAction(action: ButtonAction): action is GameAction {
 export async function openGroupGame(chatId: number, userId: number, action: GroupOpen, messageId?: string): Promise<string> {
   if (action.g !== chatId || !messageId) return stale;
   if (!(await isChatAdmin(chatId, userId, true))) return NOT_ADMIN;
-  const session = exactGame({ ...action, panelChat: chatId });
+  const active = getSession(chatId);
+  const saved = getCancelledGameSession(chatId, action.gameDate);
+  const session = exactGame({ ...action, panelChat: chatId, revision: active?.gameEditRevision })
+    ?? (saved?.session.createdAt === action.sessionCreatedAt ? saved.session : undefined);
   if (!session || session.messageId !== messageId) return stale;
   await api.sendMessageToChat(chatId, { notify: false,
     text: "⚽ Управление игрой " + gameWhen(session.date) + ". Изменения только для этой игры.",
-    attachments: [{ type: "inline_keyboard", payload: { buttons: gameEditRows(session, userId) } }],
+    attachments: [{ type: "inline_keyboard", payload: { buttons: gameEditRows(session, userId, session === saved?.session ? saved.token : undefined) } }],
   });
   return "Управление игрой ниже";
 }
@@ -62,6 +67,9 @@ export async function handleGameEditAction(channel: number, userId: number, acti
   const group = inGroup ? channel : await dmTarget(userId);
   if (group !== action.panelChat || (inGroup ? action.groupOwner !== userId : action.groupOwner !== undefined)) return stale;
   if (!(await isChatAdmin(group, userId, true))) return NOT_ADMIN;
+  if (action.a === "game_edit" && action.op === "restore") {
+    return restoreAndRefresh(group, action.gameDate, action.sessionCreatedAt, action.revision);
+  }
   const session = exactGame(action);
   if (!session) return stale;
   if (action.a === "game_cancel_confirm") {
@@ -76,16 +84,16 @@ export async function handleGameEditAction(channel: number, userId: number, acti
       attachments: [{ type: "inline_keyboard", payload: { buttons: [
         [callbackButton("Да, отменить эту игру", {
           a: "game_cancel_confirm", u: userId, groupOwner: action.groupOwner, panelChat: group, sessionCreatedAt: session.createdAt,
-          gameDate: session.date, expiresAt: Date.now() + TTL,
+          gameDate: session.date, revision: session.gameEditRevision, expiresAt: Date.now() + TTL,
         })],
       ] } }],
     });
     return "Подтвердите отмену";
   }
-  if (!Object.prototype.hasOwnProperty.call(fields, action.op)) return stale;
+  if (action.op !== "date" && action.op !== "time" && action.op !== "description") return stale;
   const now = Date.now();
   for (const [id, value] of pending) if (value.expiresAt <= now) pending.delete(id);
-  const prompt = { panelChat: group, sessionCreatedAt: session.createdAt, gameDate: session.date,
+  const prompt = { panelChat: group, sessionCreatedAt: session.createdAt, gameDate: session.date, revision: session.gameEditRevision,
     field: action.op, channel, inGroup, expiresAt: now + TTL, messageId: undefined as string | undefined };
   pending.set(userId, prompt);
   const message = await api.sendMessageToChat(channel, { notify: !inGroup,

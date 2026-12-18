@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { ensureGameId, gameAt, gameById, gameMatches } from "./gameIdentity";
 import { db } from "./db";
 import { config } from "./config";
 import { FootballSession, PendingAction, VoteSession } from "./types";
 import { CancellationReason, matchExpiresAt, rememberCancelledMatch, rememberPlayedMatch } from "./matchHistory";
+import { isSignupOpen } from "./gameDays";
 import { isGameCancelled } from "./gameCancellations";
 
 // Состояние бота по чатам. Источник правды — SQLite (см. db.ts); в памяти —
@@ -155,6 +157,40 @@ export function setVoteSession(vote: VoteSession): void {
   db().prepare("INSERT OR REPLACE INTO votes (chat_id, data) VALUES (?, ?)").run(vote.chatId, JSON.stringify(vote));
 }
 
+export interface CancelledGameSession {
+  session: FootballSession;
+  token: string;
+}
+
+export function getCancelledGameSession(chatId: number, date?: string, now = Date.now()): CancelledGameSession | undefined {
+  const row = (date === undefined
+    ? db().prepare("SELECT token, data FROM cancelled_game_sessions WHERE chat_id = ? AND starts_at > ? ORDER BY starts_at LIMIT 1").get(chatId, now)
+    : db().prepare("SELECT token, data FROM cancelled_game_sessions WHERE chat_id = ? AND game_date = ? AND starts_at > ?").get(chatId, date, now)
+  ) as { token: string; data: string } | undefined;
+  return row ? { token: row.token, session: JSON.parse(row.data) as FootballSession } : undefined;
+}
+
+export function restoreStoredGame(chatId: number, date: string, createdAt: number, token: string | undefined, now = Date.now()):
+  { status: "stale" | "collision" } | { status: "restored"; session: FootballSession } {
+  const d = db();
+  const result = d.transaction(() => {
+    const saved = getCancelledGameSession(chatId, date, now);
+    if (!saved || saved.token !== token || saved.session.createdAt !== createdAt || !isGameCancelled(chatId, date)) {
+      return { status: "stale" } as const;
+    }
+    if (d.prepare("SELECT 1 FROM sessions WHERE chat_id = ?").get(chatId)) return { status: "collision" } as const;
+    if (gameAt(chatId, date)?.id !== saved.session.gameId) return { status: "stale" } as const;
+    const session = { ...saved.session, gameEditRevision: randomUUID() };
+    d.prepare("DELETE FROM game_cancellations WHERE chat_id = ? AND game_date = ?").run(chatId, date);
+    d.prepare("DELETE FROM cancelled_game_sessions WHERE chat_id = ? AND game_date = ?").run(chatId, date);
+    d.prepare("DELETE FROM match_history WHERE chat_id = ? AND game_at = ? AND cancellation_reason = 'admin'").run(chatId, Date.parse(date));
+    d.prepare("INSERT INTO sessions (chat_id, data) VALUES (?, ?)").run(chatId, JSON.stringify(session));
+    return { status: "restored", session } as const;
+  }).immediate();
+  if (result.status === "restored") sessions.set(chatId, result.session);
+  return result;
+}
+
 /** Отмена и снятие записей этой игры вступают в силу вместе, до обращений к MAX. */
 export function cancelStoredGame(chatId: number, gameDate: string, reason: CancellationReason): { sessions: FootballSession[]; vote?: VoteSession } | undefined {
   const current = sessions.get(chatId);
@@ -169,6 +205,10 @@ export function cancelStoredGame(chatId: number, gameDate: string, reason: Cance
   const d = db();
   const changed = d.transaction(() => {
     if (!d.prepare("INSERT OR IGNORE INTO game_cancellations (chat_id, game_date) VALUES (?, ?)").run(chatId, gameDate).changes) return false;
+    if (reason === "admin" && cancelCurrent && current && isSignupOpen(current)) {
+      d.prepare("INSERT INTO cancelled_game_sessions (chat_id, game_date, starts_at, token, data) VALUES (?, ?, ?, ?, ?)")
+        .run(chatId, gameDate, Date.parse(gameDate), randomUUID(), JSON.stringify(current));
+    }
     if (cancelCurrent) d.prepare("DELETE FROM sessions WHERE chat_id = ?").run(chatId);
     if (cancelPrevious) d.prepare("DELETE FROM archived_sessions WHERE chat_id = ?").run(chatId);
     if (cancelVote) d.prepare("DELETE FROM votes WHERE chat_id = ?").run(chatId);

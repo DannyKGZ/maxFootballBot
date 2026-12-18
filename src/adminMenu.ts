@@ -19,7 +19,7 @@ export function isAdminPage(page: unknown): page is AdminPage {
 }
 
 /** Кнопки только описывают экран. Настройки читаются выше, а меняются существующими командами. */
-export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: KeyboardButton[][], receipts: boolean, game?: FootballSession): InlineKeyboardAttachment {
+export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: KeyboardButton[][], receipts: boolean, game?: FootballSession, cancelledToken?: string): InlineKeyboardAttachment {
   const btn = (label: string, action: ButtonAction) => callbackButton(label, { ...action, panelChat: group });
   const nav = (label: string, target: AdminPage) => btn(label, { a: "adm_menu", p: target, panelChat: group });
   const home = [nav("‹ Главное меню", "home")];
@@ -48,7 +48,7 @@ export function adminMenuKeyboard(group: number, page: AdminPage, switchRows: Ke
       ...(receipts ? [[btn("💰 Должники и чеки", { a: "adm_debtors" })]] : []), home,
     ],
     player: [...userMenuRows(group, game ? "admin-game" : undefined), ...(game ? [[nav("⚽ Изменить игру", "game")]] : []), home],
-    game: [...(game ? gameEditRows(game) : []), home],
+    game: [...(game ? gameEditRows(game, undefined, cancelledToken) : []), home],
     help: [[btn("ℹ️ Инструкция", { a: "help" }), btn("📬 Контакты", { a: "contacts" })], home],
     mvp_reset: [
       [btn("🧹 Сброс сезона MVP", { a: "adm_mvp_reset", s: "season" })],

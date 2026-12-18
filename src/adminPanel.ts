@@ -14,7 +14,7 @@ import { openEditor } from "./rosterEdit";
 import { draftCommand } from "./draftLogic";
 import * as scheduleLogic from "./scheduleLogic";
 import * as sessionLogic from "./sessionLogic";
-import { getSession, getVoteSession } from "./store";
+import { getSession, getCancelledGameSession, getVoteSession } from "./store";
 import { AdminPage, ButtonAction, FootballSession } from "./types";
 import * as voteLogic from "./voteLogic";
 import { getMvpRating } from "./settingsStore";
@@ -68,9 +68,11 @@ export async function playerMenuMessage(group: number, userId: number): Promise<
 async function panelMessage(group: number, userId: number, page: AdminPage): Promise<api.NewMessageBody> {
   const switchRows = page === "home" ? await chatSwitchRow(userId) : [];
   const game = getSession(group);
+  const active = game && isSignupOpen(game) ? game : undefined;
+  const cancelled = active ? undefined : getCancelledGameSession(group);
   return {
     text: await statusText(group, page),
-    attachments: [adminMenuKeyboard(group, page, switchRows, paymentLedgerEnabled(group), game && isSignupOpen(game) ? game : undefined)],
+    attachments: [adminMenuKeyboard(group, page, switchRows, paymentLedgerEnabled(group), active ?? cancelled?.session, cancelled?.token)],
   };
 }
 

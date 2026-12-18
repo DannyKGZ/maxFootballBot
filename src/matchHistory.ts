@@ -77,6 +77,7 @@ export function saveMatchMvp(vote: VoteSession, winners: string[], session?: Foo
 export function pruneMatchHistory(now = Date.now()): void {
   db().transaction(() => {
     db().prepare("DELETE FROM match_history WHERE expires_at <= ?").run(now);
+    db().prepare("DELETE FROM cancelled_game_sessions WHERE starts_at <= ?").run(now);
     db().prepare("DELETE FROM mvp_announcements WHERE expires_at <= ?").run(now);
     for (const table of ["game_payment_destinations", "game_payment_methods"]) {
       db().prepare(`DELETE FROM ${table} AS d

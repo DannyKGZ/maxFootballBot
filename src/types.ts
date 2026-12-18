@@ -15,6 +15,7 @@ export interface Player {
 }
 
 export interface FootballSession {
+  gameEditRevision?: string;
   chatId: number;
   gameId?: number; // assigned on create or legacy load
   messageId: string | null; // body.mid сообщения со списком (для PUT /messages)
@@ -201,8 +202,8 @@ export type ButtonAction =
   // Редактор списка в личке админа (k — ключ игрока userId:joinedAt)
   | { a: "adm_edit" }
   | { a: "game_open_group"; g: number; sessionCreatedAt: number; gameDate: string }
-  | { a: "game_edit"; op: "date" | "time" | "description" | "cancel"; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string }
-  | { a: "game_cancel_confirm"; u: number; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string; expiresAt: number }
+  | { a: "game_edit"; op: "date" | "time" | "description" | "cancel" | "restore"; revision?: string; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string }
+  | { a: "game_cancel_confirm"; revision?: string; u: number; groupOwner?: number; panelChat: number; sessionCreatedAt: number; gameDate: string; expiresAt: number }
   // Дележка на команды (k — ключ игрока)
   | { a: "adm_draft" }
   | { a: "dr_cap"; k: string }

@@ -8,7 +8,7 @@ const toISO = (day, time) => new Date(day + "T" + time + ":00+03:00").toISOStrin
 const publicationDay = new Date(nextDay(6) + "T12:00:00+03:00").getUTCDay();
 
 module.exports = {
-  name: "Одна игра: изменение даты, времени и описания, права и подтверждение отмены",
+  name: "Одна игра: изменение даты, времени и описания, права, отмена и восстановление",
   env: { CHAT_IDS: "-1,-2", CRON_SCHEDULE: "5 10 * * " + publicationDay },
   async run(t) {
     t.mock.state.chatAdmins = { "-1": [1], "-2": [1] };
@@ -109,5 +109,59 @@ module.exports = {
       "отменён только выбранный перенесённый матч");
     await t.click(1, confirmation, "Да, отменить эту игру", dm);
     t.ok(/заново/.test(t.toast()), "повторное подтверждение ничего не меняет");
+    let cancelledCard = t.mock.messages.get(groupRoster);
+    t.ok(/отменена/.test(cancelledCard.text) && t.buttons(cancelledCard).join() === "⚽ Игра",
+      "отменённая карточка сохраняет состав, но не предлагает записаться");
+    await t.say(4, "+", { chat: -1 });
+    t.ok(!get(-1), "запись закрыта во время отмены");
+    await t.stopBot();
+    await t.startBot();
+    cancelledCard = t.mock.messages.get(groupRoster);
+    await t.click(4, cancelledCard, "⚽ Игра");
+    t.ok(/Только для админ/.test(t.toast()), "игрок не может открыть восстановление из группы");
+    await t.click(1, cancelledCard, "⚽ Игра");
+    const restorePanel = t.all(-1).filter(m => /^⚽ Управление игрой/.test(m.text)).pop();
+    t.ok(t.buttons(restorePanel).join() === "↩️ Вернуть игру", "у отменённой игры есть только восстановление");
+    await t.click(4, restorePanel, "↩️ Вернуть игру");
+    t.ok(!get(-1) && /заново/.test(t.toast()), "чужая кнопка восстановления недействительна");
+    t.mock.state.chatAdmins["-1"] = [];
+    await t.click(1, restorePanel, "↩️ Вернуть игру");
+    t.ok(!get(-1) && /Только для админ/.test(t.toast()), "смена прав проверяется при нажатии, даже если админ другого чата");
+    t.mock.state.chatAdmins["-1"] = [1];
+    await t.click(1, restorePanel, "↩️ Вернуть игру");
+    t.ok(game(-1)?.gameId === gameId && game(-1)?.messageId === groupRoster &&
+      game(-1)?.date === moved && JSON.stringify(game(-1).players) === originalRoster,
+      "после рестарта вернулась та же игра, дата, карточка и состав");
+    t.ok(t.buttons(t.mock.messages.get(groupRoster)).includes("⚽ Игра") &&
+      !/отменена/.test(t.mock.messages.get(groupRoster).text), "восстановление возвращает обычную карточку с кнопками записи");
+    t.ok(settings() === config && get(-2) === other && t.query("SELECT paid FROM payments WHERE chat_id = -1")[0]?.paid === 350,
+      "другой чат, настройки, расписание и оплаты не изменились");
+    await t.click(1, confirmation, "Да, отменить эту игру", dm);
+    t.ok(game(-1)?.gameId === gameId && /заново/.test(t.toast()), "старое подтверждение отмены не отменяет восстановленную игру");
+    await t.say(4, "+", { chat: -1 });
+    t.ok(game(-1)?.players.some(player => player.userId === 4), "после восстановления игрок снова может записаться");
+
+    const rosterAfterJoin = game(-1).messageId;
+    await t.click(1, t.mock.messages.get(rosterAfterJoin), "⚽ Игра");
+    const activePanel = t.all(-1).filter(m => /^⚽ Управление игрой/.test(m.text)).pop();
+    await t.click(1, activePanel, "🚫 Отменить игру");
+    await t.click(1, t.all(-1).filter(m => /^Отменить только игру/.test(m.text)).pop(), "Да, отменить эту игру");
+    await t.click(1, restorePanel, "↩️ Вернуть игру");
+    t.ok(!get(-1) && /устарела/.test(t.toast()), "старое восстановление не действует после второй отмены");
+    await t.click(1, t.mock.messages.get(rosterAfterJoin), "⚽ Игра");
+    const newerRestorePanel = t.all(-1).filter(m => /^⚽ Управление игрой/.test(m.text)).pop();
+    await t.say(1, "/старт", { chat: -1 });
+    const newGame = get(-1);
+    await t.click(1, newerRestorePanel, "↩️ Вернуть игру");
+    t.ok(Boolean(newGame) && get(-1) === newGame && /другая запись/.test(t.toast()),
+      "восстановление не вытесняет другую игру в том же чате");
+
+    const past = new Database(path.join(t.dataDir, "bot.db"));
+    try {
+      past.prepare("UPDATE cancelled_game_sessions SET starts_at = ? WHERE chat_id = -1").run(Date.now() - 1);
+    } finally { past.close(); }
+    await t.click(1, newerRestorePanel, "↩️ Вернуть игру");
+    t.ok(get(-1) === newGame && /уже началась/.test(t.toast()), "просроченная игра не восстанавливается");
+
   },
 };
