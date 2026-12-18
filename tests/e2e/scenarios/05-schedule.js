@@ -1,18 +1,32 @@
 const { sleep } = require("../harness");
+// Moscow is UTC+3. Use tomorrow so both kickoff times are in the future,
+// including when the test happens to run near today's kickoff.
+const tomorrow = new Date(Date.now() + 27 * 3_600_000).getUTCDay();
 
 module.exports = {
   name: "Расписание: публикация закрывает старую запись, диалог настройки",
-  env: { CRON_SCHEDULE: "*/4 * * * * *" }, // каждые 4 секунды
+  env: { GAME_DAY_OF_WEEK: String(tomorrow), GAME_TIME: "19:00" },
   async run(t) {
     await t.say(1, "/старт");
     await t.say(2, "+");
     const first = t.roster();
-    await sleep(4500);
-    await t.idle();
+    const originalEnv = t.scenario.env;
+    // The restarted scheduler targets a different occurrence. Repeating ticks
+    // for the original kickoff are intentionally deduplicated by the scheduler.
+    t.scenario.env = { ...originalEnv, CRON_SCHEDULE: "*/4 * * * * *", GAME_TIME: "20:00" };
+    try {
+      await t.restartBot();
+    } finally {
+      t.scenario.env = originalEnv;
+    }
+    await t.waitFor(() => t.roster()?.mid !== first.mid && Boolean(t.archived()), 10_000);
     const old = t.mock.messages.get(first.mid);
+    const fresh = t.roster();
     t.ok(old.text.includes("— Запись закрыта, открыта новая —") && old.attachments.length === 0, "по расписанию старая запись закрыта, кнопки сняты", old.text);
-    t.ok(t.count(/^Футбол в/) >= 2 && t.lines(t.roster()).length === 0, "открыта новая пустая запись");
-    t.ok(t.archived().players[0].displayName === "Ruslan", "старая запись с игроком ушла в архив");
+    t.ok(t.count(/^Футбол в/) === 2 && fresh.text.includes("В 20:00") && t.lines(fresh).length === 0, "открыта новая пустая запись на другое время");
+    t.ok(t.archived()?.players[0]?.displayName === "Ruslan", "старая запись с игроком ушла в архив");
+    await sleep(4500);
+    t.ok(t.roster()?.mid === fresh.mid && t.count(/^Футбол в/) === 2, "повторный cron не дублирует запись на ту же игру");
 
     await t.say(9, "/расписание");
     t.ok(!t.find(/Выберите дни/), "не-админ не открывает настройку расписания");
